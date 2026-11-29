@@ -20,12 +20,16 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { zonaCoberturaService } from '../../services/zonaCoberturaService';
+import UbicacionCobertura from '../../components/profile/UbicacionCobertura';
+import { useAuth } from '../../context/AuthContext';
 
 export default function ZonaCoberturaScreen({
   route,
   navigation,
 }) {
   const servicioId = route?.params?.servicioId;
+  const { usuario } = useAuth();
+  const [desplazarPantalla, setDesplazarPantalla] = useState(true);
   const [seleccionadas, setSeleccionadas] = useState([]);
   const [zonasSeleccionadas, setZonasSeleccionadas] =
     useState([]);
@@ -280,47 +284,51 @@ export default function ZonaCoberturaScreen({
         <View style={styles.espacio} />
       </View>
 
-      <View style={styles.buscadorContenedor}>
-        <View style={styles.buscador}>
-          <Ionicons
-            name="search-outline"
-            size={20}
-            color="#667085"
-          />
-          <TextInput
-            style={styles.inputBusqueda}
-            value={busqueda}
-            onChangeText={setBusqueda}
-            placeholder="Escribe municipio, departamento o localidad"
-            placeholderTextColor="#98A2B3"
-            autoCorrect={false}
-          />
-          {busqueda ? (
-            <Pressable
-              onPress={() => setBusqueda('')}
-            >
-              <Ionicons
-                name="close-circle"
-                size={20}
-                color="#98A2B3"
-              />
-            </Pressable>
-          ) : null}
-        </View>
-
-        <Text style={styles.resumen}>
-          {seleccionadas.length === 1
-            ? '1 zona seleccionada'
-            : `${seleccionadas.length} zonas seleccionadas`}
-        </Text>
-      </View>
-
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.contenido}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
+        scrollEnabled={desplazarPantalla}
       >
+        {servicioId && usuario?.id ? <UbicacionCobertura key={usuario.id + ':' + servicioId}
+          servicioId={servicioId} usuarioId={usuario.id} onInteractuarMapa={(activo) => setDesplazarPantalla(!activo)} /> : null}
+        <View style={styles.buscadorContenedor}>
+          <Text style={styles.seccionTitulo}>Zonas adicionales del catálogo</Text>
+          <View style={styles.buscador}>
+            <Ionicons
+              name="search-outline"
+              size={20}
+              color="#667085"
+            />
+            <TextInput
+              style={styles.inputBusqueda}
+              value={busqueda}
+              onChangeText={setBusqueda}
+              placeholder="Escribe municipio, departamento o localidad"
+              placeholderTextColor="#98A2B3"
+              autoCorrect={false}
+            />
+            {busqueda ? (
+              <Pressable
+                onPress={() => setBusqueda('')}
+              >
+                <Ionicons
+                  name="close-circle"
+                  size={20}
+                  color="#98A2B3"
+                />
+              </Pressable>
+            ) : null}
+          </View>
+
+          <Text style={styles.resumen}>
+            {seleccionadas.length === 1
+              ? '1 zona seleccionada'
+              : `${seleccionadas.length} zonas seleccionadas`}
+          </Text>
+        </View>
+
         {error ? (
           <View style={styles.error}>
             <Ionicons

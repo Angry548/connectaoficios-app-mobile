@@ -16,6 +16,9 @@ import NotificacionesClienteScreen from '../screens/cliente/NotificacionesClient
 import ConversacionesScreen from '../screens/shared/ConversacionesScreen';
 import ChatScreen from '../screens/shared/ChatScreen';
 import ChangePasswordScreen from '../screens/shared/ChangePasswordScreen';
+import MisReportesScreen from '../screens/shared/reportes/MisReportesScreen';
+import DetalleReporteScreen from '../screens/shared/reportes/DetalleReporteScreen';
+import CrearReporteScreen from '../screens/shared/reportes/CrearReporteScreen';
 
 export default createRoleTabs([
   { name: 'InicioTab', label: 'Inicio', icon: 'home', screens: [
@@ -26,6 +29,7 @@ export default createRoleTabs([
     ['BuscarServicios', BuscarServiciosScreen],
     ['DetalleServicio', DetalleServicioScreen],
     ['PerfilPublicoTrabajador', PerfilPublicoTrabajadorScreen],
+    ['CrearReporte', CrearReporteScreen],
     ['ResenasTrabajador', ResenasTrabajadorScreen],
     ['RankingTrabajadores', RankingTrabajadoresScreen],
   ] },
@@ -44,5 +48,7 @@ export default createRoleTabs([
     ['PerfilCliente', PerfilClienteScreen],
     ['EditarPerfilCliente', EditarPerfilClienteScreen],
     ['ChangePassword', ChangePasswordScreen],
+    ['MisReportes', MisReportesScreen],
+    ['DetalleReporte', DetalleReporteScreen],
   ] },
 ]);

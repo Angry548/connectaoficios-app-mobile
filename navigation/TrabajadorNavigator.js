@@ -19,6 +19,8 @@ import ReputacionScreen from '../screens/trabajador/ReputacionScreen';
 import ConversacionesScreen from '../screens/shared/ConversacionesScreen';
 import ChatScreen from '../screens/shared/ChatScreen';
 import ChangePasswordScreen from '../screens/shared/ChangePasswordScreen';
+import MisReportesScreen from '../screens/shared/reportes/MisReportesScreen';
+import DetalleReporteScreen from '../screens/shared/reportes/DetalleReporteScreen';
 
 export default createRoleTabs([
   { name: 'InicioTab', label: 'Inicio', icon: 'home', screens: [
@@ -50,5 +52,7 @@ export default createRoleTabs([
     ['MiPerfilProfesional', MiPerfilProfesionalScreen],
     ['EditarPerfilTrabajador', EditarPerfilTrabajadorScreen],
     ['ChangePassword', ChangePasswordScreen],
+    ['MisReportes', MisReportesScreen],
+    ['DetalleReporte', DetalleReporteScreen],
   ] },
 ]);

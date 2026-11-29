@@ -1,11 +1,14 @@
 import { listadosPaginados } from '../../services/listadosPaginados';
 import PaginationControls from '../../components/PaginationControls';
+import BuscarConFotoModal from '../../components/BuscarConFotoModal';
+import AsistenteFotoModal from '../../components/AsistenteFotoModal';
 import { usePagination, useLocalPagination } from '../../hooks/usePagination';
 import { mensajeError } from '../../services/mensajesError';
 import React, {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 
@@ -28,6 +31,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { servicioService } from '../../services/servicioService';
 import { zonaCoberturaService } from '../../services/zonaCoberturaService';
 import { userService } from '../../services/userService';
+import { PROFESIONALES_POR_PAGINA, recomendarProfesionales } from '../../services/busquedaFoto';
 
 const DIAS_SEMANA = [
   {
@@ -138,8 +142,14 @@ export default function BuscarServiciosScreen({
   const [actualizando, setActualizando] =
     useState(false);
   const [error, setError] = useState('');
+  const [modalFotoVisible, setModalFotoVisible] = useState(false);
+  const [asistenteVisible, setAsistenteVisible] = useState(false);
+  const [criteriosFoto, setCriteriosFoto] = useState(null);
+  const recomendaciones = useRef(null);
 
-  const paginacion = usePagination(JSON.stringify([texto, categoriaId, zonaSeleccionada?.id, diaSemana, tarifaMinima, tarifaMaxima]));
+  const paginacion = usePagination(JSON.stringify(criteriosFoto
+    ? ['foto', criteriosFoto.categoria.id, criteriosFoto.zona.id, criteriosFoto.diaSemana]
+    : [texto, categoriaId, zonaSeleccionada?.id, diaSemana, tarifaMinima, tarifaMaxima]));
   const obtenerContenidoPagina = (data) => {
     if (Array.isArray(data)) return data;
     if (Array.isArray(data?.contenido)) {
@@ -241,17 +251,34 @@ export default function BuscarServiciosScreen({
     }
     setError('');
     try {
-      const data = await servicioService.listar({
-        texto: texto.trim() || null,
-        categoriaId,
-        zonaId: zonaSeleccionada?.id ?? null,
-        diaSemana,
-        estado: 'ACTIVO',
-        tarifaMinima,
-        tarifaMaxima,
-        page: paginacion.pagina,
-        size: 10
-      });
+      let data;
+      if (criteriosFoto) {
+        if (recomendaciones.current?.criterios !== criteriosFoto) {
+          const resultados = await recomendarProfesionales(criteriosFoto, () => paginacion.esActual(solicitudPagina));
+          if (!paginacion.esActual(solicitudPagina)) return;
+          recomendaciones.current = { criterios: criteriosFoto, resultados };
+        }
+        const { resultados } = recomendaciones.current;
+        const inicio = paginacion.pagina * PROFESIONALES_POR_PAGINA;
+        data = {
+          contenido: resultados.slice(inicio, inicio + PROFESIONALES_POR_PAGINA),
+          totalElementos: resultados.length,
+          totalPaginas: Math.ceil(resultados.length / PROFESIONALES_POR_PAGINA),
+          tamanio: PROFESIONALES_POR_PAGINA,
+        };
+      } else {
+        data = await servicioService.listar({
+          texto: texto.trim() || null,
+          categoriaId,
+          zonaId: zonaSeleccionada?.id ?? null,
+          diaSemana,
+          estado: 'ACTIVO',
+          tarifaMinima,
+          tarifaMaxima,
+          page: paginacion.pagina,
+          size: 10,
+        });
+      }
       if (!paginacion.esActual(solicitudPagina)) return;
       const serviciosObtenidos = paginacion.registrar(data);
       setServicios(serviciosObtenidos);
@@ -268,7 +295,7 @@ export default function BuscarServiciosScreen({
         setActualizando(false);
       }
     }
-  }, [paginacion.pagina, texto, categoriaId, zonaSeleccionada, diaSemana, tarifaMinima, tarifaMaxima, cargarTrabajadores]);
+  }, [paginacion.pagina, texto, categoriaId, zonaSeleccionada, diaSemana, tarifaMinima, tarifaMaxima, cargarTrabajadores, criteriosFoto]);
 
   useEffect(() => {
     cargarCategorias();
@@ -343,6 +370,7 @@ export default function BuscarServiciosScreen({
   ]);
 
   const actualizar = async () => {
+    recomendaciones.current = null;
     setActualizando(true);
     await cargarServicios(false);
   };
@@ -498,6 +526,7 @@ export default function BuscarServiciosScreen({
       return;
     }
 
+    setCriteriosFoto(null);
     setCategoriaId(categoriaTemporalId);
     setZonaSeleccionada(
       zonaTemporalSeleccionada
@@ -521,6 +550,7 @@ export default function BuscarServiciosScreen({
   };
 
   const limpiarTodo = () => {
+    setCriteriosFoto(null);
     setTexto('');
     limpiarFiltros();
   };
@@ -812,7 +842,10 @@ export default function BuscarServiciosScreen({
           <TextInput
             style={styles.inputBusqueda}
             value={texto}
-            onChangeText={setTexto}
+            onChangeText={(valor) => {
+              setCriteriosFoto(null);
+              setTexto(valor);
+            }}
             placeholder="Buscar servicios..."
             placeholderTextColor="#98A2B3"
             returnKeyType="search"
@@ -820,7 +853,10 @@ export default function BuscarServiciosScreen({
 
           {texto ? (
             <Pressable
-              onPress={() => setTexto('')}
+              onPress={() => {
+                setCriteriosFoto(null);
+                setTexto('');
+              }}
             >
               <Ionicons
                 name="close-circle"
@@ -830,6 +866,24 @@ export default function BuscarServiciosScreen({
             </Pressable>
           ) : null}
         </View>
+
+        <Pressable accessibilityRole="button" style={styles.buscarFoto}
+          onPress={() => {
+            Keyboard.dismiss();
+            setAsistenteVisible(true);
+          }}>
+          <Ionicons name="chatbubble-ellipses-outline" size={20} color="#0F766E" />
+          <Text style={styles.buscarFotoTexto}>Asistente inteligente</Text>
+        </Pressable>
+
+        <Pressable accessibilityRole="button" style={styles.buscarFoto}
+          onPress={() => {
+            Keyboard.dismiss();
+            setModalFotoVisible(true);
+          }}>
+          <Ionicons name="camera-outline" size={20} color="#0F766E" />
+          <Text style={styles.buscarFotoTexto}>Buscar con foto</Text>
+        </Pressable>
 
         <View style={styles.filtrosCabecera}>
           <View>
@@ -848,7 +902,7 @@ export default function BuscarServiciosScreen({
 
         </View>
 
-        {filtrosActivos.length > 0 ? (
+        {!criteriosFoto && filtrosActivos.length > 0 ? (
           <View style={styles.filtrosAplicados}>
             <View
               style={
@@ -940,7 +994,7 @@ export default function BuscarServiciosScreen({
 
         <View style={styles.resultadosCabecera}>
           <Text style={styles.resultadosTitulo}>
-            Servicios disponibles
+            {criteriosFoto ? 'Profesionales recomendados' : 'Servicios disponibles'}
           </Text>
 
           {!cargando && !error ? (
@@ -951,6 +1005,25 @@ export default function BuscarServiciosScreen({
             </Text>
           ) : null}
         </View>
+
+        {criteriosFoto && (
+          <View style={styles.buscarFoto}>
+            <Ionicons name="location-outline" size={18} color="#0F766E" />
+            <Text style={styles.filtrosDescripcion}>
+              {criteriosFoto.categoria.nombre} · {zonaCoberturaService.obtenerNombreZona(criteriosFoto.zona)}
+              {criteriosFoto.diaSemana ? ' · ' + obtenerNombreDia(criteriosFoto.diaSemana) : ''}
+            </Text>
+            {!!criteriosFoto.ubicacionDetectada && <Text style={styles.filtrosDescripcion}>
+              Detectada: {criteriosFoto.ubicacionDetectada}
+            </Text>}
+            <Pressable accessibilityRole="button" onPress={() => setModalFotoVisible(true)}>
+              <Text style={styles.buscarFotoTexto}>Cambiar categoría o ubicación</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" onPress={() => setCriteriosFoto(null)}>
+              <Text style={styles.buscarFotoTexto}>Volver a búsqueda</Text>
+            </Pressable>
+          </View>
+        )}
 
         {cargando ? (
           <View style={styles.cargando}>
@@ -1000,14 +1073,22 @@ export default function BuscarServiciosScreen({
             />
 
             <Text style={styles.estadoTitulo}>
-              No encontramos servicios
+              {criteriosFoto
+                ? (criteriosFoto.diaSemana ? 'No encontramos profesionales disponibles ese día'
+                  : 'No encontramos profesionales de esta categoría que cubran la zona')
+                : 'No encontramos servicios'}
             </Text>
 
             <Text style={styles.estadoTexto}>
-              {obtenerTextoSinResultados()}
+              {criteriosFoto ? 'Prueba con otra categoría, zona o día.' : obtenerTextoSinResultados()}
             </Text>
 
-            {hayFiltros ? (
+            {criteriosFoto ? (
+              <Pressable accessibilityRole="button" style={styles.botonSecundario}
+                onPress={() => setModalFotoVisible(true)}>
+                <Text style={styles.botonSecundarioTexto}>Cambiar criterios</Text>
+              </Pressable>
+            ) : hayFiltros ? (
               <Pressable
                 style={styles.botonSecundario}
                 onPress={limpiarTodo}
@@ -1091,7 +1172,7 @@ export default function BuscarServiciosScreen({
                           styles.categoriaNombre
                         }
                       >
-                        {obtenerNombreCategoria(
+                        {criteriosFoto?.categoria.nombre ?? obtenerNombreCategoria(
                           servicio.categoriaId
                         )}
                       </Text>
@@ -1152,6 +1233,13 @@ export default function BuscarServiciosScreen({
                     >
                       {nombreTrabajador}
                     </Text>
+                    {criteriosFoto && (
+                      <Text style={styles.trabajadorEtiqueta}>
+                        {servicio.reputacion?.totalResenas > 0
+                          ? `${servicio.reputacion.promedioCalificacion.toFixed(1)} / 5 · ${servicio.reputacion.totalResenas} reseñas`
+                          : 'Sin reseñas'}
+                      </Text>
+                    )}
                   </View>
 
                   {trabajador?.perfil
@@ -1220,8 +1308,25 @@ export default function BuscarServiciosScreen({
             );
           })
         )}
-        {!cargando && !error ? <PaginationControls {...paginacion.props} loading={cargando} /> : null}
+        {!cargando && !error ? <PaginationControls {...paginacion.props}
+          pageSize={criteriosFoto ? PROFESIONALES_POR_PAGINA : paginacion.props.pageSize}
+          loading={cargando} /> : null}
       </ScrollView>
+
+      <AsistenteFotoModal visible={asistenteVisible}
+        onCerrar={() => setAsistenteVisible(false)}
+        onVisual={() => setModalFotoVisible(true)}
+        onDetalle={(servicioId) => navigation.navigate('DetalleServicio', { servicioId })} />
+
+      <BuscarConFotoModal visible={modalFotoVisible} dias={DIAS_SEMANA}
+        diaInicial={diaSemana}
+        onCerrar={() => setModalFotoVisible(false)}
+        onBuscar={(criterios) => {
+          paginacion.setPagina(0);
+          setCargando(true);
+          setCriteriosFoto(criterios);
+          setModalFotoVisible(false);
+        }} />
 
       <Modal
         visible={modalFiltrosVisible}
@@ -1929,6 +2034,9 @@ export default function BuscarServiciosScreen({
 }
 
 const styles = StyleSheet.create({
+  buscarFoto: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8,
+    backgroundColor: '#F0FDFA', borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10 },
+  buscarFotoTexto: { color: '#0F766E', fontWeight: '700' },
   contenedor: {
     flex: 1,
     backgroundColor: '#F8FAFC',

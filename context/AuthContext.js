@@ -3,6 +3,7 @@ import { authService } from '../services/authService';
 import { authEvents } from '../services/authEvents';
 import { userService } from '../services/userService';
 import { secureStorage } from '../storage/secureStorage';
+import { borrarConversacionAsistente } from '../storage/conversacionAsistente';
 
 const AuthContext = createContext(null);
 
@@ -11,12 +12,18 @@ export function AuthProvider({ children }) {
   const [verificandoSesion, setVerificandoSesion] = useState(true);
   const [usuario, setUsuario] = useState(null);
   const revision = useRef(0);
+  const identidadActiva = useRef(null);
 
   const limpiarSesionLocal = useCallback(() => {
     revision.current += 1;
+    const id = identidadActiva.current;
+    identidadActiva.current = null;
     userService.limpiarCacheUsuarios();
     setUsuario(null);
     setEstaAutenticado(false);
+    if (id) return borrarConversacionAsistente(id).catch(() => {
+      console.warn('[Asistente] No se pudo limpiar la conversación local al cerrar sesión.');
+    });
   }, []);
 
   const hidratarIdentidad = useCallback(async (identidadToken, version) => {
@@ -34,6 +41,7 @@ export function AuthProvider({ children }) {
     const actual = await authService.obtenerUsuario();
     if (!actual) { limpiarSesionLocal(); return false; }
     const version = ++revision.current;
+    identidadActiva.current = actual.id;
     setUsuario(actual);
     setEstaAutenticado(true);
     void hidratarIdentidad(actual, version);
@@ -56,7 +64,7 @@ export function AuthProvider({ children }) {
 
   const cerrarSesion = useCallback(async () => {
     try { await authService.logout(); }
-    finally { limpiarSesionLocal(); }
+    finally { await limpiarSesionLocal(); }
   }, [limpiarSesionLocal]);
 
   const actualizarIdentidad = useCallback(async ({ nombre, correo }) => {

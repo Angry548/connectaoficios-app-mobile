@@ -1,6 +1,7 @@
 import React, {
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 
@@ -33,6 +34,7 @@ export default function CrearReporteScreen({
   route,
   navigation,
 }) {
+  const envioEnCurso = useRef(false);
   const tipo =
     String(
       route?.params?.tipo || ''
@@ -243,7 +245,7 @@ export default function CrearReporteScreen({
   };
 
   const enviarReporte = async () => {
-    if (!validar()) {
+    if (envioEnCurso.current || !validar()) {
       return;
     }
 
@@ -268,7 +270,10 @@ export default function CrearReporteScreen({
 
   const confirmarEnvio =
     async () => {
+      if (envioEnCurso.current) return;
+      envioEnCurso.current = true;
       setEnviando(true);
+      let registrado = false;
 
       try {
         await reporteService
@@ -294,6 +299,7 @@ export default function CrearReporteScreen({
             descripcion,
           });
 
+        registrado = true;
         setMotivo('');
         setDescripcion('');
 
@@ -316,7 +322,10 @@ export default function CrearReporteScreen({
             'Ocurrió un error al enviar el reporte.'
         );
       } finally {
-        setEnviando(false);
+        if (!registrado) {
+          envioEnCurso.current = false;
+          setEnviando(false);
+        }
       }
     };
 
@@ -486,13 +495,28 @@ export default function CrearReporteScreen({
               Motivo
             </Text>
 
+            <View style={styles.motivosSugeridos}>
+              {['Información engañosa', 'Conducta inapropiada', 'Posible fraude'].map(opcion => (
+                <Pressable
+                  key={opcion}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: motivo === opcion }}
+                  disabled={enviando}
+                  onPress={() => setMotivo(opcion)}
+                  style={[styles.motivoSugerido, motivo === opcion && styles.motivoSeleccionado]}
+                >
+                  <Text style={styles.motivoTexto}>{opcion}</Text>
+                </Pressable>
+              ))}
+            </View>
+
             <TextInput
               style={styles.input}
               value={motivo}
               onChangeText={
                 setMotivo
               }
-              placeholder="Ej. Información engañosa"
+              placeholder="Elige una sugerencia o escribe el motivo"
               placeholderTextColor="#94A3B8"
               maxLength={200}
               editable={!enviando}
@@ -770,7 +794,30 @@ const styles =
       marginTop: 18,
     },
 
-    input: {
+    motivosSugeridos: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 10,
+  },
+
+  motivoSugerido: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 14,
+    backgroundColor: '#F1F5F9',
+  },
+
+  motivoSeleccionado: {
+    backgroundColor: '#DBEAFE',
+  },
+
+  motivoTexto: {
+    color: '#12344D',
+    fontSize: 13,
+  },
+
+  input: {
       minHeight: 52,
       borderWidth: 1,
       borderColor:

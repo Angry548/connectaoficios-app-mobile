@@ -45,12 +45,12 @@ const obtenerMiId = async () => {
   }
 
   const id = obtenerValorClaim(payload, [
-    'nameid',
+    'http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier',
     'sub',
+    'nameid',
     'id',
     'userId',
     'usuarioId',
-    'http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier',
   ]);
 
   const usuarioId = Number(id);
@@ -323,10 +323,16 @@ const obtenerMiPerfil = async (
 ) => {
   const trabajadorId = await obtenerMiId();
 
-  return obtenerPerfilPorTrabajador(
-    trabajadorId,
-    options
-  );
+  try {
+    const perfil = await obtenerPerfilPorTrabajador(trabajadorId, options);
+    if (!perfil?.id || Number(perfil.trabajadorId) !== trabajadorId) {
+      throw new Error('El perfil profesional devuelto no corresponde a tu cuenta.');
+    }
+    return perfil;
+  } catch (error) {
+    if (error?.response?.status === 404) error.perfilTrabajadorFaltante = true;
+    throw error;
+  }
 };
 
 const modificarMiPerfil = async (

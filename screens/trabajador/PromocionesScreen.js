@@ -132,6 +132,8 @@ export default function PromocionesScreen({
   const [actualizando, setActualizando] =
     useState(false);
   const [error, setError] = useState('');
+  const [errorServicios, setErrorServicios] = useState('');
+  const [avisoDetalles, setAvisoDetalles] = useState('');
 
   const [busquedaPromociones, setBusquedaPromocionesBase] =
     useState('');
@@ -198,14 +200,20 @@ export default function PromocionesScreen({
       setCargando(true);
     }
     setError('');
+    setAvisoDetalles('');
     try {
       const promocionesRespuesta = await listadosPaginados.promociones(paginacion.pagina, estadoSeleccionado);
       if (!paginacion.esActual(solicitudPagina)) return;
       const lista = paginacion.registrar(promocionesRespuesta);
-      const detalles = await Promise.all([...new Set(lista.map(p => p.servicioId))].filter(Boolean).map(id => servicioService.obtenerPorId(id).catch(() => null)));
-      if (!paginacion.esActual(solicitudPagina)) return;
       setPromociones(lista);
-      setServiciosPromociones(detalles.filter(Boolean));
+      const idsServicios = [...new Set(lista.map(p => p.servicioId))].filter(Boolean);
+      const detalles = await Promise.allSettled(idsServicios.map(id => servicioService.obtenerPorId(id)));
+      if (!paginacion.esActual(solicitudPagina)) return;
+      setServiciosPromociones(detalles.filter(resultado => resultado.status === 'fulfilled')
+        .map(resultado => resultado.value));
+      if (detalles.some(resultado => resultado.status === 'rejected')) {
+        setAvisoDetalles('No se pudieron cargar los detalles de algunos servicios promocionados.');
+      }
     } catch (err) {
       if (!paginacion.esActual(solicitudPagina)) return;
       setError(obtenerMensajeError(err, 'No se pudieron cargar las promociones.'));
@@ -231,10 +239,24 @@ export default function PromocionesScreen({
     if (!mostrarCreacion) return;
     let activo = true;
     setCargandoServicios(true);
+    setErrorServicios('');
+    setServicios([]);
     listadosPaginados.misServicios(serviciosPagina.pagina).then(respuesta => {
       if (activo) setServicios(serviciosPagina.registrar(respuesta));
     }).catch(error => {
-      if (activo) Alert.alert('No se pudieron cargar los servicios', obtenerMensajeError(error));
+      if (!activo) return;
+      if (error.perfilTrabajadorFaltante) {
+        setErrorServicios('Crea tu perfil profesional para seleccionar un servicio.');
+        Alert.alert('Perfil profesional pendiente', 'Configura tu perfil para administrar tus servicios.', [
+          { text: 'Cerrar', style: 'cancel' },
+          { text: 'Configurar perfil', onPress: () => {
+            setMostrarCreacion(false);
+            navigation.navigate('PerfilTab', { screen: 'MiPerfilProfesional' });
+          } },
+        ]);
+      } else {
+        setErrorServicios(obtenerMensajeError(error, 'No se pudieron cargar los servicios.'));
+      }
     }).finally(() => { if (activo) setCargandoServicios(false); });
     return () => { activo = false; };
   }, [mostrarCreacion, serviciosPagina.pagina]);
@@ -696,7 +718,7 @@ export default function PromocionesScreen({
                 />
 
                 <Text style={styles.avisoTexto}>
-                  {cargandoServicios ? 'Cargando servicios...' : 'No tienes servicios disponibles para seleccionar.'}
+                  {errorServicios || (cargandoServicios ? 'Cargando servicios...' : 'No tienes servicios disponibles para seleccionar.')}
                 </Text>
               </View>
             ) : (
@@ -1099,6 +1121,7 @@ export default function PromocionesScreen({
           })}
         </ScrollView>
 
+        {avisoDetalles ? <Text style={styles.errorTexto} accessibilityRole="alert">{avisoDetalles}</Text> : null}
         {error ? (
           <View style={styles.errorCaja}>
             <Ionicons
