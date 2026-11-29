@@ -15,6 +15,7 @@ import DetalleSolicitudClienteScreen from '../screens/cliente/DetalleSolicitudCl
 import NotificacionesClienteScreen from '../screens/cliente/NotificacionesClienteScreen';
 import ConversacionesScreen from '../screens/shared/ConversacionesScreen';
 import ChatScreen from '../screens/shared/ChatScreen';
+import RecursosChatScreen from '../screens/shared/RecursosChatScreen';
 import ChangePasswordScreen from '../screens/shared/ChangePasswordScreen';
 
 export default createRoleTabs([
@@ -38,6 +39,7 @@ export default createRoleTabs([
   { name: 'MensajesTab', label: 'Mensajes', icon: 'chatbubbles', screens: [
     ['Conversaciones', ConversacionesScreen],
     ['Chat', ChatScreen],
+    ['RecursosChat', RecursosChatScreen],
   ] },
   { name: 'PerfilTab', label: 'Perfil', icon: 'person', initialRouteName: 'AjustesCliente', screens: [
     ['AjustesCliente', AjustesClienteScreen],

@@ -26,10 +26,12 @@
     "plugins": [
       "expo-secure-store",
       "expo-font",
+      "expo-notifications",
       [
         "expo-image-picker",
         {
-          "photosPermission": "ConnectaOficios necesita acceso a tus fotos para seleccionar tu fotografía de perfil."
+          "photosPermission": "ConnectaOficios necesita acceso a tus fotos para seleccionar imágenes.",
+          "cameraPermission": "ConnectaOficios necesita acceso a la cámara para tomar una fotografía."
         }
       ],
       [
@@ -40,7 +42,16 @@
           "resizeMode": "contain",
           "backgroundColor": "#F8FAFC"
         }
-      ]
+      ],
+      "expo-sharing",
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "ConnectaOficios necesita acceso para guardar las imágenes que elijas.",
+          "savePhotosPermission": "ConnectaOficios necesita permiso para guardar imágenes en tu galería."
+        }
+      ],
+      "expo-status-bar"
     ],
     "extra": {
       "eas": {

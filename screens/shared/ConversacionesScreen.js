@@ -5,6 +5,7 @@ import { mensajeError } from '../../services/mensajesError';
 import React, {
   useCallback,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 
@@ -45,6 +46,12 @@ import {
 
 import UserAvatar from '../../components/UserAvatar';
 import { obtenerFotoInterlocutor } from '../../services/avatarConversacion';
+import { resumenMensaje } from '../../services/resumenMensaje';
+import { conectarChat } from '../../services/tiempoRealChat';
+import { normalizarMensaje } from '../../services/mensajeService';
+import { observarChat } from '../../services/eventosChat';
+import { actualizarConversacion } from '../../services/ordenConversaciones';
+import { formatearActividadConversacion } from '../../services/fechasChat';
 
 import {
   secureStorage,
@@ -88,49 +95,6 @@ const obtenerMiId = async () => {
 
 const obtenerMensajeError = (error, fallback = "No fue posible cargar las conversaciones.") => mensajeError(error, fallback);
 
-const formatearFecha = (fecha) => {
-  if (!fecha) {
-    return '';
-  }
-
-  const valor = new Date(fecha);
-
-  if (Number.isNaN(valor.getTime())) {
-    return '';
-  }
-
-  const hoy = new Date();
-
-  if (
-    valor.toDateString() ===
-    hoy.toDateString()
-  ) {
-    return 'Hoy';
-  }
-
-  const ayer = new Date();
-
-  ayer.setDate(
-    ayer.getDate() - 1
-  );
-
-  if (
-    valor.toDateString() ===
-    ayer.toDateString()
-  ) {
-    return 'Ayer';
-  }
-
-  return valor.toLocaleDateString(
-    'es-SV',
-    {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-    }
-  );
-};
-
 export default function ConversacionesScreen({
   navigation,
 }) {
@@ -154,6 +118,8 @@ export default function ConversacionesScreen({
     noLeidos,
     setNoLeidos,
   ] = useState({});
+  const [presencias, setPresencias] = useState({});
+  const eventosRef = useRef(new Set());
 
   const [
     busqueda,
@@ -194,25 +160,15 @@ export default function ConversacionesScreen({
       });
       if (!paginacion.esActual(solicitudPagina)) return;
       const lista = [...new Map((pagina?.contenido ?? []).filter(item => item.id != null).map(item => [String(item.id), item])).values()];
+      lista.forEach(item => { if (item.ultimoMensaje?.id) eventosRef.current.add(String(item.ultimoMensaje.id)); });
       paginacion.registrar(pagina);
       setUsuarioId(miId);
       setConversaciones(lista);
       const idsOtrosUsuarios = [...new Set(lista.map(conversacion => Number(conversacion.clienteId) === Number(miId) ? Number(conversacion.trabajadorId) : Number(conversacion.clienteId)).filter(id => Number.isInteger(id) && id > 0))];
-      const [usuariosObtenidos, conteos] = await Promise.all([userService.obtenerUsuariosPorIds(idsOtrosUsuarios), Promise.all(lista.map(async conversacion => {
-        try {
-          const cantidad = await mensajeService.contarNoLeidos(conversacion.id);
-          return [conversacion.id, cantidad];
-        } catch {
-          return [conversacion.id, 0];
-        }
-      }))]);
+      const usuariosObtenidos = await userService.obtenerUsuariosPorIds(idsOtrosUsuarios);
       if (!paginacion.esActual(solicitudPagina)) return;
       setUsuarios(usuariosObtenidos ?? {});
-      const mapaConteos = {};
-      conteos.forEach(([id, cantidad]) => {
-        mapaConteos[id] = cantidad;
-      });
-      setNoLeidos(mapaConteos);
+      setNoLeidos(Object.fromEntries(lista.map(item => [item.id, item.noLeidos ?? 0])));
     } catch (err) {
       if (!paginacion.esActual(solicitudPagina)) return;
       setError(obtenerMensajeError(err));
@@ -230,6 +186,37 @@ export default function ConversacionesScreen({
       cargar();
     }, [cargar, refrescarNoLeidos])
   );
+
+  const idsConversaciones = conversaciones.map(item => item.id).sort((a, b) => Number(a) - Number(b)).join(',');
+  useFocusEffect(useCallback(() => observarChat(mensaje => {
+    if (!idsConversaciones.split(',').includes(String(mensaje.conversacionId))) {
+      if (paginacion.pagina === 0) void cargar(true);
+      else paginacion.setPagina(0);
+    }
+  }), [idsConversaciones, paginacion.pagina, cargar, paginacion.setPagina]));
+  useFocusEffect(useCallback(() => {
+    if (!idsConversaciones || !usuarioId) return undefined;
+    const ids = idsConversaciones.split(',');
+    const refrescarPresencias = () => ids.forEach(id => {
+      conversacionService.obtenerPresencia(id).then(valor => setPresencias(actual => ({ ...actual, [id]: valor?.online === true }))).catch(() => {});
+    });
+    refrescarPresencias();
+    return conectarChat(ids, {
+      conectado: refrescarPresencias,
+      desconectado: () => setPresencias({}),
+      presencia: (id, evento) => { if (Number(evento.usuarioId) !== Number(usuarioId)) setPresencias(actual => ({ ...actual, [id]: evento.online === true })); },
+      mensaje: evento => {
+        const mensaje = normalizarMensaje(evento);
+        if (!mensaje?.id || eventosRef.current.has(String(mensaje.id))) return;
+        eventosRef.current.add(String(mensaje.id));
+        setConversaciones(actuales => actualizarConversacion(actuales, mensaje));
+        if (Number(mensaje.remitenteId) !== Number(usuarioId)) {
+          void mensajeService.contarNoLeidos(mensaje.conversacionId).then(cantidad => setNoLeidos(actual => ({ ...actual, [mensaje.conversacionId]: cantidad }))).catch(() => {});
+          void refrescarNoLeidos();
+        }
+      },
+    });
+  }, [idsConversaciones, usuarioId, refrescarNoLeidos]));
 
   const conversacionesFiltradas =
     useMemo(() => {
@@ -620,14 +607,8 @@ export default function ConversacionesScreen({
                     }
                   >
                     <UserAvatar fotoUrl={datos.foto} nombre={datos.nombre} size={48} />
+                    {presencias[conversacion.id] && <View style={styles.estadoPunto} />}
 
-                    {(
-                      <View
-                        style={
-                          styles.estadoPunto
-                        }
-                      />
-                    )}
                   </View>
 
                   <View
@@ -654,9 +635,8 @@ export default function ConversacionesScreen({
                           styles.fecha
                         }
                       >
-                        {formatearFecha(
-                          conversacion
-                            .fechaCreacion
+                        {formatearActividadConversacion(
+                          conversacion.ultimaActividad
                         )}
                       </Text>
                     </View>
@@ -666,19 +646,13 @@ export default function ConversacionesScreen({
                         styles.solicitudFila
                       }
                     >
-                      <Ionicons
-                        name="document-text-outline"
-                        size={14}
-                        color="#667085"
-                      />
-
                       <Text
                         style={
                           styles.solicitudTexto
                         }
                         numberOfLines={1}
                       >
-                        {datos.nombre}
+                        {resumenMensaje(conversacion.ultimoMensaje, usuarioId)}
                       </Text>
                     </View>
 
@@ -687,27 +661,7 @@ export default function ConversacionesScreen({
                         styles.tarjetaInferior
                       }
                     >
-                      <View
-                        style={[
-                          styles.estadoChat,
-                          styles.estadoChatActivo,
-                        ]}
-                      >
-                        <Ionicons
-                          name="chatbubble-ellipses-outline"
-                          size={13}
-                          color="#0D9488"
-                        />
-
-                        <Text
-                          style={[
-                            styles.estadoChatTexto,
-                            styles.estadoChatTextoActivo,
-                          ]}
-                        >
-                          Chat activo
-                        </Text>
-                      </View>
+                      <Text style={styles.solicitudTexto} numberOfLines={1}>{datos.nombre}</Text>
 
                       {cantidad > 0 ? (
                         <View

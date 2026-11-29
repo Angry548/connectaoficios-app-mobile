@@ -3,6 +3,7 @@ import { authService } from '../services/authService';
 import { authEvents } from '../services/authEvents';
 import { userService } from '../services/userService';
 import { secureStorage } from '../storage/secureStorage';
+import { desregistrarPush } from '../services/pushService';
 
 const AuthContext = createContext(null);
 
@@ -55,7 +56,7 @@ export function AuthProvider({ children }) {
   }, [limpiarSesionLocal]);
 
   const cerrarSesion = useCallback(async () => {
-    try { await authService.logout(); }
+    try { try { await desregistrarPush(); } catch {} await authService.logout(); }
     finally { limpiarSesionLocal(); }
   }, [limpiarSesionLocal]);
 

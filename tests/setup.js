@@ -12,6 +12,7 @@ jest.mock('expo-image-picker', () => ({
 jest.mock('@react-native-async-storage/async-storage', () => ({
   getItem: jest.fn().mockResolvedValue(null), setItem: jest.fn().mockResolvedValue(undefined),
   removeItem: jest.fn().mockResolvedValue(undefined),
+  getAllKeys: jest.fn().mockResolvedValue([]), multiRemove: jest.fn().mockResolvedValue(undefined),
 }));
 jest.mock('../services/apiDotNet', () => require('./mocks/apiClient').createApiClientMock());
 jest.mock('../services/apiJava', () => require('./mocks/apiClient').createApiClientMock());

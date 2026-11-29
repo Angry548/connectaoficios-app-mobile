@@ -1,4 +1,5 @@
 import { mensajeService } from './mensajeService';
+import { instanteFechaApi } from './fechasChat';
 
 export const unirMensajes = (actuales, recibidos) => {
   const mapa = new Map(actuales.map(item => [String(item.id), item]));
@@ -6,7 +7,13 @@ export const unirMensajes = (actuales, recibidos) => {
     const anterior = mapa.get(String(item.id));
     mapa.set(String(item.id), { ...anterior, ...item, leido: Boolean(anterior?.leido || item.leido) });
   });
-  return [...mapa.values()].sort((a, b) => new Date(a.fechaEnvio) - new Date(b.fechaEnvio) || Number(a.id) - Number(b.id));
+  return [...mapa.values()].sort((a, b) => instanteFechaApi(a.fechaEnvio) - instanteFechaApi(b.fechaEnvio) || Number(a.id) - Number(b.id));
+};
+
+export const reconciliarMensajeTemporal = (actuales, confirmado) => {
+  const indice = actuales.findIndex(item => item?.temporal && Number(item.remitenteId) === Number(confirmado.remitenteId) && item.tipo === confirmado.tipo && item.contenido === confirmado.contenido);
+  const base = indice < 0 ? actuales : actuales.filter((_, i) => i !== indice);
+  return unirMensajes(base, [confirmado]);
 };
 
 // Java fija fechaEnvio ASC. Una ventana de diez puede cruzar dos páginas

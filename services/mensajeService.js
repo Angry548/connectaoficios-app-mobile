@@ -3,12 +3,13 @@ import apiJava from './apiJava';
 const TAMANIO_PAGINA = 10;
 const MAXIMO_CARACTERES = 2000;
 
-const normalizarMensaje = (mensaje) => {
+export const normalizarMensaje = (mensaje) => {
   if (!mensaje) {
     return null;
   }
 
   return {
+    ...mensaje,
     id:
       mensaje.id ??
       mensaje.idMensaje ??
@@ -26,12 +27,18 @@ const normalizarMensaje = (mensaje) => {
       mensaje.contenido ??
       '',
 
+    tipo: mensaje.tipo ?? 'TEXT',
+    adjuntos: Array.isArray(mensaje.adjuntos) ? mensaje.adjuntos : [],
+
     fechaEnvio:
       mensaje.fechaEnvio ??
       null,
 
     leido:
       Boolean(mensaje.leido),
+    reenviado: Boolean(mensaje.reenviado),
+    eliminadoParaTodos: Boolean(mensaje.eliminadoParaTodos),
+    reacciones: Array.isArray(mensaje.reacciones) ? mensaje.reacciones : [],
   };
 };
 
@@ -285,6 +292,14 @@ const marcarComoLeido = async (
   );
 };
 
+// Java devuelve los mensajes en orden ascendente; la última página contiene el más reciente.
+const obtenerUltimoMensaje = async (conversacionId) => {
+  const primera = await obtenerMensajesPaginados(conversacionId, { pagina: 0, tamanio: 1 });
+  if (!primera.totalElementos) return null;
+  const ultima = primera.totalElementos === 1 ? primera : await obtenerMensajesPaginados(conversacionId, { pagina: primera.totalElementos - 1, tamanio: 1 });
+  return ultima.contenido[0] ?? null;
+};
+
 const marcarMensajesRecibidosComoLeidos = async (
   mensajes,
   usuarioId
@@ -333,6 +348,16 @@ const contarNoLeidos = async (
 };
 
 export const mensajeService = {
+  enviarAdjunto: async (conversacionId, archivo) => {
+    const datos = new FormData();
+    datos.append('conversacionId', String(conversacionId));
+    datos.append('tipo', archivo.mimeType?.startsWith('image/') ? 'IMAGE' : 'DOCUMENT');
+    datos.append('archivo', { uri: archivo.uri, name: archivo.name || archivo.fileName, type: archivo.mimeType });
+    const response = await apiJava.post('/api/mensajes/adjunto', datos, { headers: { 'Content-Type': 'multipart/form-data' } });
+    return normalizarMensaje(response.data);
+  },
+  obtenerStickers: async () => (await apiJava.get('/api/stickers')).data,
+  enviarSticker: async (conversacionId, codigo) => normalizarMensaje((await apiJava.post('/api/mensajes/sticker', { conversacionId, codigo })).data),
   obtenerTotalMensajesNoLeidos: async () => {
     const response = await apiJava.get('/api/mensajes/no-leidos/total');
     const total = Number(response.data?.total ?? 0);
@@ -343,6 +368,7 @@ export const mensajeService = {
   enviarMensaje,
   obtenerMensajesPorConversacion,
   obtenerMensajesPaginados,
+  obtenerUltimoMensaje,
   marcarComoLeido,
   marcarMensajesRecibidosComoLeidos,
   contarNoLeidos,

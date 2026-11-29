@@ -18,6 +18,7 @@ import HistorialPagosScreen from '../screens/trabajador/HistorialPagosScreen';
 import ReputacionScreen from '../screens/trabajador/ReputacionScreen';
 import ConversacionesScreen from '../screens/shared/ConversacionesScreen';
 import ChatScreen from '../screens/shared/ChatScreen';
+import RecursosChatScreen from '../screens/shared/RecursosChatScreen';
 import ChangePasswordScreen from '../screens/shared/ChangePasswordScreen';
 
 export default createRoleTabs([
@@ -44,6 +45,7 @@ export default createRoleTabs([
   { name: 'MensajesTab', label: 'Mensajes', icon: 'chatbubbles', screens: [
     ['Conversaciones', ConversacionesScreen],
     ['Chat', ChatScreen],
+    ['RecursosChat', RecursosChatScreen],
   ] },
   { name: 'PerfilTab', label: 'Perfil', icon: 'person', screens: [
     ['PerfilTrabajador', PerfilTrabajadorScreen],
