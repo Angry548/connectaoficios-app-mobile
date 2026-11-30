@@ -7,6 +7,7 @@ import React, {
 } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Image,
   Pressable,
   ScrollView,
@@ -234,6 +235,20 @@ export default function DetalleServicioScreen({
         trabajadorId,
       }
     );
+  };
+
+  const reportarServicio = () => {
+    const id = Number(servicio?.id ?? servicioId);
+    if (!Number.isInteger(id) || id <= 0) {
+      Alert.alert('No se puede reportar', 'No fue posible identificar el servicio.');
+      return;
+    }
+    navigation.navigate('CrearReporte', {
+      tipo: 'SERVICIO',
+      servicioId: id,
+      objetivoNombre: servicio?.titulo || 'Servicio',
+      objetivoSubtitulo: categoria?.nombre || usuarioTrabajador?.nombre || 'Servicio de ConnectaOficios',
+    });
   };
 
   const solicitarServicio = () => {
@@ -700,6 +715,15 @@ export default function DetalleServicioScreen({
           </Text>
         </View>
 
+        <Pressable style={styles.botonReportar} onPress={reportarServicio}>
+          <Ionicons name="flag-outline" size={20} color="#B42318" />
+          <View style={styles.botonReportarContenido}>
+            <Text style={styles.botonReportarTexto}>Reportar servicio</Text>
+            <Text style={styles.botonReportarSubtexto}>Informar un problema con este servicio</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={20} color="#B42318" />
+        </Pressable>
+
         <Pressable
           style={[
             styles.botonSolicitar,
@@ -727,6 +751,15 @@ export default function DetalleServicioScreen({
 }
 
 const styles = StyleSheet.create({
+  botonReportar: {
+    minHeight: 66, backgroundColor: '#FEF3F2', borderWidth: 1,
+    borderColor: '#FDA29B', borderRadius: 16, flexDirection: 'row',
+    alignItems: 'center', paddingHorizontal: 15, paddingVertical: 12,
+    marginTop: 12, marginBottom: 16,
+  },
+  botonReportarContenido: { flex: 1, marginLeft: 11, marginRight: 8 },
+  botonReportarTexto: { color: '#B42318', fontSize: 14, fontWeight: '800' },
+  botonReportarSubtexto: { color: '#B54708', fontSize: 11, marginTop: 2 },
   contenedor: {
     flex: 1,
     backgroundColor: '#F8FAFC',

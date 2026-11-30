@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "240446455025",
+    "project_id": "connecta-3e881",
+    "storage_bucket": "connecta-3e881.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:240446455025:android:b63dd88238d8e640977d50",
+        "android_client_info": {
+          "package_name": "com.remate827.connectaoficiosmobile"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAicV0lu9MdRCqJYmEZEtHJECEPwCaowOc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

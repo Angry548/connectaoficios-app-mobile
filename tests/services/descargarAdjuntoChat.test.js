@@ -1,3 +1,4 @@
+jest.mock('../../services/renovacionSesion', () => ({ renovarSesionCompartida: jest.fn(), expirarSesion: jest.fn() }));
 jest.mock('expo-file-system/legacy', () => ({
   cacheDirectory: 'file:///cache/',
   getInfoAsync: jest.fn().mockResolvedValue({ exists: false }),
@@ -40,4 +41,17 @@ test('rechaza MIME de respuesta distinto al adjunto y limpia el archivo temporal
   FileSystem.getInfoAsync.mockResolvedValueOnce({ exists: false });
   await expect(descargarAdjuntoChat({ id: 4, mimeType: 'image/png' })).rejects.toThrow(/formato/);
   expect(FileSystem.deleteAsync).toHaveBeenCalledWith(expect.stringContaining('chat-media-'), { idempotent: true });
+});
+
+
+test('renueva tras un 401 y reintenta con el token actual', async () => {
+  const { secureStorage } = require('../../storage/secureStorage');
+  const { renovarSesionCompartida } = require('../../services/renovacionSesion');
+  secureStorage.obtenerToken.mockResolvedValueOnce('vencido').mockResolvedValueOnce('vencido').mockResolvedValueOnce('nuevo');
+  renovarSesionCompartida.mockResolvedValue({});
+  FileSystem.downloadAsync.mockResolvedValueOnce({status:401}).mockImplementationOnce(async (url, uri) => ({status:200,uri}));
+  FileSystem.getInfoAsync.mockResolvedValueOnce({exists:false}).mockResolvedValueOnce({exists:true,size:10});
+  await descargarAdjuntoChat({id:33,mimeType:'image/png'});
+  expect(renovarSesionCompartida).toHaveBeenCalledTimes(1);
+  expect(FileSystem.downloadAsync).toHaveBeenLastCalledWith(expect.any(String), expect.any(String), {headers:{Authorization:'Bearer nuevo'}});
 });

@@ -1,4 +1,5 @@
 import { createRoleTabs } from './createRoleTabs';
+import CrearReporteScreen from '../screens/shared/reportes/CrearReporteScreen';
 import HomeClienteScreen from '../screens/cliente/HomeClienteScreen';
 import AjustesClienteScreen from '../screens/cliente/AjustesClienteScreen';
 import PerfilClienteScreen from '../screens/cliente/PerfilClienteScreen';
@@ -26,6 +27,7 @@ export default createRoleTabs([
   { name: 'BuscarTab', label: 'Buscar', icon: 'search', initialRouteName: 'BuscarServicios', screens: [
     ['BuscarServicios', BuscarServiciosScreen],
     ['DetalleServicio', DetalleServicioScreen],
+    ['CrearReporte', CrearReporteScreen],
     ['PerfilPublicoTrabajador', PerfilPublicoTrabajadorScreen],
     ['ResenasTrabajador', ResenasTrabajadorScreen],
     ['RankingTrabajadores', RankingTrabajadoresScreen],

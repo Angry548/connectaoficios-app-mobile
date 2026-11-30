@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect } from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, View, Text, Pressable } from 'react-native';
 import { NavigationContainer, useNavigationContainerRef } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
 import AuthNavigator from './AuthNavigator';
@@ -8,7 +8,7 @@ import { disponible, registrarPush } from '../services/pushService';
 import { useUnreadMessages } from '../context/UnreadMessagesContext';
 
 export default function AppNavigator() {
-  const { estaAutenticado, verificandoSesion, usuario } = useAuth();
+  const { estaAutenticado, verificandoSesion, errorConexionSesion, comprobarSesion, usuario } = useAuth();
   const navigationRef = useNavigationContainerRef();
   const { refrescarNoLeidos } = useUnreadMessages();
   const abrirPush = useCallback(response => {
@@ -36,6 +36,13 @@ export default function AppNavigator() {
         <ActivityIndicator size="large" />
       </View>
     );
+  }
+
+  if (errorConexionSesion) {
+    return <View style={styles.container}>
+      <Text>No se pudo conectar para restaurar tu sesión.</Text>
+      <Pressable accessibilityRole="button" onPress={comprobarSesion} style={{ padding: 16 }}><Text>Reintentar</Text></Pressable>
+    </View>;
   }
 
   return (

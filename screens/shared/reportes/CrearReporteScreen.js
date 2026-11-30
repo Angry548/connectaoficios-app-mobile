@@ -1,11 +1,13 @@
 import React, {
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 
 import {
   ActivityIndicator,
+  Image,
   Alert,
   Keyboard,
   KeyboardAvoidingView,
@@ -54,6 +56,10 @@ export default function CrearReporteScreen({
         : 'Usuario'
     );
 
+  const objetivoFotoUrl = typeof route?.params?.objetivoFotoUrl === 'string' ? route.params.objetivoFotoUrl.trim() : '';
+  const [errorFoto, setErrorFoto] = useState(false);
+  useEffect(() => { setErrorFoto(false); }, [objetivoFotoUrl]);
+
   const objetivoSubtitulo =
     route?.params?.objetivoSubtitulo ||
     '';
@@ -72,6 +78,8 @@ export default function CrearReporteScreen({
     enviando,
     setEnviando,
   ] = useState(false);
+
+  const envioEnCurso = useRef(false);
 
   const [
     alturaTeclado,
@@ -243,7 +251,7 @@ export default function CrearReporteScreen({
   };
 
   const enviarReporte = async () => {
-    if (!validar()) {
+    if (envioEnCurso.current || !validar()) {
       return;
     }
 
@@ -268,6 +276,8 @@ export default function CrearReporteScreen({
 
   const confirmarEnvio =
     async () => {
+      if (envioEnCurso.current) return;
+      envioEnCurso.current = true;
       setEnviando(true);
 
       try {
@@ -316,6 +326,7 @@ export default function CrearReporteScreen({
             'Ocurrió un error al enviar el reporte.'
         );
       } finally {
+        envioEnCurso.current = false;
         setEnviando(false);
       }
     };
@@ -432,13 +443,11 @@ export default function CrearReporteScreen({
               <View
                 style={styles.objetivoIcono}
               >
-                <Ionicons
-                  name={
-                    obtenerIconoTipo()
-                  }
-                  size={24}
-                  color="#0D9488"
-                />
+                {tipo === 'USUARIO' && objetivoFotoUrl && !errorFoto ? (
+                  <Image accessibilityLabel="Foto del trabajador reportado" source={{ uri: objetivoFotoUrl }} style={{ width: 48, height: 48, borderRadius: 14 }} resizeMode="cover" onError={() => setErrorFoto(true)} />
+                ) : (
+                  <Ionicons name={obtenerIconoTipo()} size={24} color="#0D9488" />
+                )}
               </View>
 
               <View

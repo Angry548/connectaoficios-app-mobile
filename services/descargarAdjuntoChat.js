@@ -1,6 +1,7 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import { secureStorage } from '../storage/secureStorage';
 import { API_CONFIG } from '../config/apiConfig';
+import { renovarSesionCompartida, expirarSesion } from './renovacionSesion';
 
 const descargas = new Map();
 
@@ -30,7 +31,20 @@ export async function descargarAdjuntoChat(adjunto, { permitirDocumento = false 
   if (info.exists && info.size > 0) return destino;
   if (descargas.has(destino)) return descargas.get(destino);
   const promesa = (async () => {
-    const resultado = await FileSystem.downloadAsync(`${API_CONFIG.JAVA_URL}/api/adjuntos/${id}/contenido`, destino, { headers: { Authorization: `Bearer ${token}` } });
+    const url = `${API_CONFIG.JAVA_URL}/api/adjuntos/${id}/contenido`;
+    const descargar = access => FileSystem.downloadAsync(url, destino, { headers: { Authorization: `Bearer ${access}` } });
+    let resultado = await descargar(token);
+    if (resultado.status === 401) {
+      await FileSystem.deleteAsync(destino, { idempotent: true });
+      let actual = await secureStorage.obtenerToken();
+      if (!actual || actual === token) {
+        await renovarSesionCompartida();
+        actual = await secureStorage.obtenerToken();
+      }
+      if (!actual) throw new Error('No se pudo renovar la sesion.');
+      resultado = await descargar(actual);
+      if (resultado.status === 401) await expirarSesion();
+    }
     if (resultado.status !== 200) {
       await FileSystem.deleteAsync(destino, { idempotent: true });
       throw new Error(resultado.status === 401 ? 'Tu sesión expiró. Inicia sesión nuevamente.' : 'No se pudo cargar el archivo. Inténtalo nuevamente.');

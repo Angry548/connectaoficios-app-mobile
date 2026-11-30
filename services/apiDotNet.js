@@ -2,7 +2,7 @@ import { prepararError } from './mensajesError';
 import axios from 'axios';
 import { API_CONFIG } from '../config/apiConfig';
 import { secureStorage } from '../storage/secureStorage';
-import { authEvents } from './authEvents';
+import { manejar401 } from './renovacionSesion';
 
 const apiDotNet = axios.create({
   baseURL: API_CONFIG.DOTNET_URL,
@@ -31,14 +31,7 @@ apiDotNet.interceptors.response.use(
   (response) => {
     return response;
   },
-  async (error) => {
-    if (error.response?.status === 401) {
-      await secureStorage.eliminarToken();
-      authEvents.notificarSesionExpirada();
-    }
-
-    return Promise.reject(error);
-  }
+  (error) => manejar401(apiDotNet, error)
 );
 
 export default apiDotNet;

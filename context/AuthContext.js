@@ -11,6 +11,7 @@ export function AuthProvider({ children }) {
   const [estaAutenticado, setEstaAutenticado] = useState(false);
   const [verificandoSesion, setVerificandoSesion] = useState(true);
   const [usuario, setUsuario] = useState(null);
+  const [errorConexionSesion, setErrorConexionSesion] = useState(false);
   const revision = useRef(0);
 
   const limpiarSesionLocal = useCallback(() => {
@@ -42,10 +43,15 @@ export function AuthProvider({ children }) {
   }, [limpiarSesionLocal, hidratarIdentidad]);
 
   const comprobarSesion = useCallback(async () => {
+    setVerificandoSesion(true);
+    setErrorConexionSesion(false);
     try {
       if (await authService.estaAutenticado()) await iniciarSesion();
       else limpiarSesionLocal();
-    } catch { limpiarSesionLocal(); }
+    } catch (error) {
+      if (!error?.sesionInvalida && (!error?.response || error.response.status >= 500)) setErrorConexionSesion(true);
+      else limpiarSesionLocal();
+    }
     finally { setVerificandoSesion(false); }
   }, [iniciarSesion, limpiarSesionLocal]);
 
@@ -98,9 +104,9 @@ export function AuthProvider({ children }) {
     return identidad;
   }, []);
 
-  const value = useMemo(() => ({ estaAutenticado, verificandoSesion, usuario,
+  const value = useMemo(() => ({ estaAutenticado, verificandoSesion, errorConexionSesion, usuario,
     rol: usuario?.rol ?? null, iniciarSesion, cerrarSesion, comprobarSesion, actualizarIdentidad, refrescarIdentidad,
-  }), [estaAutenticado, verificandoSesion, usuario, iniciarSesion, cerrarSesion, comprobarSesion, actualizarIdentidad, refrescarIdentidad]);
+  }), [estaAutenticado, verificandoSesion, errorConexionSesion, usuario, iniciarSesion, cerrarSesion, comprobarSesion, actualizarIdentidad, refrescarIdentidad]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
