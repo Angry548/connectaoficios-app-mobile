@@ -15,7 +15,7 @@ class AlternativaMapa extends Component {
   }
 }
 
-function Selector({ punto, radio, ajuste, onCentro, onInteractuar }) {
+function Selector({ punto, radio, ajuste, onCentro, onInteractuar, style, soloPunto = false }) {
   const mapa = useRef(null);
   const gesto = useRef(false);
   const [listo, setListo] = useState(false);
@@ -35,16 +35,16 @@ function Selector({ punto, radio, ajuste, onCentro, onInteractuar }) {
   useEffect(() => {
     if (!listo || !vista.current.punto) return;
     const { punto: centro, radio: km } = vista.current;
-    const delta = km * 2.6 / 111;
+    const delta = soloPunto ? 0.035 : km * 2.6 / 111;
     const longitud = delta / Math.max(0.1, Math.cos(centro.latitude * Math.PI / 180));
     gesto.current = false;
     mapa.current?.animateToRegion({ ...centro, latitudeDelta: delta, longitudeDelta: longitud }, 300);
-  }, [listo, ajuste]);
+  }, [listo, ajuste, soloPunto]);
 
   const mover = () => { gesto.current = true; onInteractuar(true); };
   const soltar = () => onInteractuar(false);
 
-  return <View style={styles.contenedor}>
+  return <View style={[styles.contenedor, style]}>
     <MapView ref={mapa} style={StyleSheet.absoluteFill} initialRegion={PAIS}
       rotateEnabled={false} pitchEnabled={false} accessibilityLabel="Mapa de cobertura del servicio"
       onMapReady={() => setListo(true)} onMapLoaded={() => setTeselas(true)} onTouchStart={mover}
@@ -57,7 +57,7 @@ function Selector({ punto, radio, ajuste, onCentro, onInteractuar }) {
             Math.abs(longitude - punto.longitude) < 0.00001) return;
         onCentro({ latitude, longitude });
       }}>
-      {punto ? <Circle center={punto} radius={radio * 1000} fillColor="#2563EB30"
+      {punto && !soloPunto ? <Circle center={punto} radius={radio * 1000} fillColor="#2563EB30"
         strokeColor="#2563EB" strokeWidth={2} /> : null}
     </MapView>
     {listo ? <View pointerEvents="none" style={styles.centro}><View style={styles.punto} /></View> : null}

@@ -1,17 +1,19 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator, Alert, Image, KeyboardAvoidingView, Modal, Platform, Pressable,
+  AccessibilityInfo, ActivityIndicator, Alert, Animated, Image, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable,
   ScrollView, StyleSheet, Text, TextInput, View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import ClasificadorFoto from './ClasificadorFoto';
-import PaginationControls from './PaginationControls';
+import UserAvatar from './UserAvatar';
+import EditorCoberturaScreen from '../screens/trabajador/EditorCoberturaScreen';
 import apiJava from '../services/apiJava';
 import { cargarCatalogosFoto, identificarSugerencia, recomendarProfesionales, PROFESIONALES_POR_PAGINA } from '../services/busquedaFoto';
-import { describirUbicacion, obtenerUbicacionBusqueda } from '../services/ubicacionBusquedaFoto';
+import { describirUbicacion, obtenerDireccionCobertura, obtenerUbicacionBusqueda } from '../services/ubicacionBusquedaFoto';
 import { recomendarPorProximidad } from '../services/proximidadProfesionales';
+import { alcanceSolicitado, restaurarGrupos, resumenProfesional } from '../services/historialRecomendaciones';
 import { zonaCoberturaService } from '../services/zonaCoberturaService';
 import { servicioService } from '../services/servicioService';
 import { userService } from '../services/userService';
@@ -25,65 +27,127 @@ const DIAS = ['LUNES', 'MARTES', 'MIERCOLES', 'JUEVES', 'VIERNES', 'SABADO', 'DO
 const nombreZona = zonaCoberturaService.obtenerNombreZona;
 const MAX_TURNOS = 40;
 const MAX_RESULTADOS_GUARDADOS = 100;
-const claveConsulta = (consulta, zona, revisionGps) => consulta
-  ? JSON.stringify(['cobertura-servicio', consulta.categoriaId, zona?.id ?? 'gps:' + revisionGps, consulta.dia, consulta.tarifaMaxima, consulta.economico])
-  : null;
+let secuenciaTurnos = 0;
+const nuevoId = () => Date.now().toString(36) + '-' + (++secuenciaTurnos).toString(36);
+const primero = (lista, alcance) => alcance === 'automatico' && lista.filter((item) => item.coberturaDirecta).length === 4
+  ? 4 : Math.min(PROFESIONALES_POR_PAGINA, lista.length);
 
-function FotoMensaje({ uri, adjunto, ampliar }) {
+const SUGERENCIAS = ['Tengo una fuga de agua', 'Necesito instalar una lámpara', 'Quiero reparar una puerta'];
+
+function Aparecer({ item, pendientes, animar, demora = 0, children, style }) {
+  const [valor] = useState(() => new Animated.Value(1));
+  useEffect(() => {
+    if (!pendientes.has(item)) return;
+    pendientes.delete(item);
+    if (!animar) return;
+    valor.setValue(0);
+    const entrada = Animated.timing(valor, { toValue: 1, duration: 220, delay: demora, useNativeDriver: true });
+    entrada.start();
+    return () => { entrada.stop(); valor.setValue(1); };
+  }, [item, pendientes, animar, demora, valor]);
+  return <Animated.View style={[style, { opacity: valor,
+    transform: [{ translateY: valor.interpolate({ inputRange: [0, 1], outputRange: [7, 0] }) }] }]}>{children}</Animated.View>;
+}
+
+function FotoMensaje({ uri, ampliar, cliente }) {
   const [fallo, setFallo] = useState(false);
-  if (!uri || fallo) return <Text style={styles.secundario}>Foto local no disponible.</Text>;
-  const proporcion = adjunto.ancho > 0 && adjunto.alto > 0
-    ? Math.min(2, Math.max(0.8, adjunto.ancho / adjunto.alto)) : 1.4;
+  if (!uri || fallo) return <Text style={cliente ? styles.textoCliente : styles.secundario}>Foto local no disponible.</Text>;
   return <Pressable accessibilityRole="button" accessibilityLabel="Ampliar foto"
-    onPress={() => ampliar(uri)} style={[styles.fotoMensaje, { aspectRatio: proporcion }]}>
+    onPress={() => ampliar(uri)} style={styles.fotoMensaje}>
     <Image source={{ uri }} style={styles.imagenMensaje} resizeMode="contain" onError={() => setFallo(true)} />
   </Pressable>;
 }
 
-function Accion({ titulo, icono, onPress, disabled, principal }) {
+function OpcionMenu({ icono, titulo, detalle, onPress, peligro }) {
+  return <Pressable accessibilityRole="button" style={styles.opcionMenu} onPress={onPress}>
+    <Ionicons name={icono} size={22} color={peligro ? '#B42318' : '#0F766E'} />
+    <View style={styles.flex}>
+      <Text style={[styles.fuerte, peligro && styles.error]}>{titulo}</Text>
+      {detalle ? <Text style={styles.secundario}>{detalle}</Text> : null}
+    </View>
+  </Pressable>;
+}
+
+function Accion({ titulo, icono, onPress, disabled }) {
   return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress}
-    style={[styles.accion, principal && styles.principal, disabled && styles.inactiva]}>
-    {icono && <Ionicons name={icono} size={19} color={principal ? '#fff' : '#0F766E'} />}
-    <Text style={[styles.accionTexto, principal && styles.blanco]}>{titulo}</Text>
+    style={[styles.accion, disabled && styles.inactiva]}>
+    {icono && <Ionicons name={icono} size={19} color="#0F766E" />}
+    <Text style={styles.accionTexto}>{titulo}</Text>
   </Pressable>;
 }
 
 function Profesional({ servicio, onDetalle }) {
-  const [nombre, setNombre] = useState('');
+  const [profesional, setProfesional] = useState({});
   const id = servicio.perfilTrabajadorId;
   useEffect(() => {
     let vigente = true;
-    servicioService.obtenerPerfilTrabajadorPorId(id)
-      .then((perfil) => vigente && perfil?.trabajadorId ? userService.obtenerUsuarioPorId(perfil.trabajadorId) : null)
-      .then((usuario) => { if (vigente) setNombre(usuario?.nombre ?? ''); })
-      .catch(() => {});
+    servicioService.obtenerPerfilTrabajadorPorId(id).then(async (perfil) => {
+      if (!vigente || !perfil) return;
+      setProfesional({ foto: perfil.fotoUrl });
+      if (!perfil.trabajadorId) return;
+      const usuario = await userService.obtenerUsuarioPorId(perfil.trabajadorId);
+      if (vigente) setProfesional({ nombre: usuario?.nombre, foto: perfil.fotoUrl });
+    }).catch(() => {});
     return () => { vigente = false; };
   }, [id]);
-  const reseñas = servicio.reputacion?.totalResenas ?? 0;
-  return <Pressable accessibilityRole="button" style={styles.tarjeta}
-    onPress={() => onDetalle(servicio.id)}>
+  const reputacion = servicio.reputacion;
+  const valoracion = reputacion?.totalResenas > 0 && Number.isFinite(reputacion.promedioCalificacion)
+    ? reputacion.promedioCalificacion.toFixed(1) + '/5' : 'Sin reseñas';
+  const tarifa = servicio.tarifaMinima != null && servicio.tarifaMinima !== '' && Number.isFinite(Number(servicio.tarifaMinima))
+    ? 'Desde $' + Number(servicio.tarifaMinima).toFixed(2) + ' USD' : '';
+  const distancia = Number.isFinite(servicio.distanciaKm)
+    ? (['UBICACION_BASE', 'CENTRO_SERVICIO'].includes(servicio.origenDistancia)
+      ? 'Hasta ' + servicio.distanciaKm + ' km al centro'
+      : 'Aprox. ' + Math.round(servicio.distanciaKm) + ' km a la zona') : '';
+  const cobertura = servicio.coberturaDirecta === true
+    ? (servicio.porRadio && servicio.porZona ? 'Radio y zona registrada' : servicio.porRadio ? 'Dentro del radio' : 'Cubre tu zona')
+    : servicio.coberturaDirecta === false ? (distancia ? 'Fuera de tu zona' : 'Cobertura por confirmar') : '';
+  return <View style={styles.tarjeta}>
+    <UserAvatar fotoUrl={profesional.foto} nombre={profesional.nombre} size={42} />
     <View style={styles.flex}>
-      <Text style={styles.fuerte}>{servicio.titulo}</Text>
-      {!!nombre && <Text style={styles.secundario}>{nombre}</Text>}
-      <Text style={styles.secundario}>
-        Desde ${Number(servicio.tarifaMinima).toFixed(2)} USD · {reseñas
-          ? servicio.reputacion.promedioCalificacion.toFixed(1) + '/5 (' + reseñas + ' reseñas)' : 'Sin reseñas'}
-      </Text>
-      {typeof servicio.coberturaDirecta === 'boolean' && <Text style={styles.secundario}>
-        {servicio.coberturaDirecta
-          ? ['Cobertura en tu ubicación', servicio.porRadio && 'dentro del radio',
-            servicio.porZona && 'zona registrada'].filter(Boolean).join(' · ')
-          : 'Alternativa cercana · sin cobertura confirmada en tu ubicación'}
-      </Text>}
-      {Number.isFinite(servicio.distanciaKm) && <Text style={styles.secundario}>
-        {['UBICACION_BASE', 'CENTRO_SERVICIO'].includes(servicio.origenDistancia)
-          ? 'Distancia aproximada al centro de cobertura: hasta ' + servicio.distanciaKm + ' km'
-          : (servicio.distanciaKm < 0.5 ? 'Menos de 1 km' : 'Aprox. ' + Math.round(servicio.distanciaKm) + ' km')
-            + ' hasta la zona ' + servicio.zonaReferencia}
-      </Text>}
+      {!!profesional.nombre && <Text style={styles.fuerte}>{profesional.nombre}</Text>}
+      <Text style={profesional.nombre ? styles.secundario : styles.fuerte}>{servicio.titulo}</Text>
+      <Text style={styles.detalleTarjeta}>{[valoracion, tarifa].filter(Boolean).join(' · ')}</Text>
+      {(cobertura || distancia) ? <Text style={servicio.coberturaDirecta ? styles.cobertura : styles.detalleTarjeta}>
+        {[cobertura, distancia].filter(Boolean).join(' · ')}
+      </Text> : null}
+      <Pressable accessibilityRole="button" accessibilityLabel={'Ver servicio: ' + servicio.titulo}
+        onPress={() => onDetalle(servicio.id)} style={styles.verServicio}>
+        <Text style={styles.accionTexto}>Ver servicio</Text>
+        <Ionicons name="chevron-forward" size={15} color="#0F766E" />
+      </Pressable>
     </View>
-    <Ionicons name="chevron-forward" size={20} color="#667085" />
-  </Pressable>;
+  </View>;
+}
+
+function RecomendacionesGrupo({ grupo, buscando, animar, pendientes, onDetalle, onMas, onReintentar }) {
+  if (!buscando && !grupo) return null;
+  const mostrados = (grupo?.lista ?? []).slice(0, grupo?.mostrados ?? 0);
+  const directo = mostrados.filter((item) => item.coberturaDirecta === true);
+  const cercanos = mostrados.filter((item) => item.coberturaDirecta === false && item.distanciaKm <= 50 && Number.isFinite(item.distanciaKm));
+  const otros = mostrados.filter((item) => item.coberturaDirecta === undefined ||
+    (item.coberturaDirecta === false && (!Number.isFinite(item.distanciaKm) || item.distanciaKm > 50)));
+  const seccion = (titulo, items, aviso) => items.length ? <View style={styles.grupo}>
+    <Text style={styles.fuerte}>{titulo}</Text>
+    {aviso ? <Text style={styles.secundario}>{aviso}</Text> : null}
+    {items.map((servicio, i) => <Aparecer key={servicio.id} item={servicio} pendientes={pendientes}
+      animar={animar} demora={i * 20}><Profesional servicio={servicio} onDetalle={onDetalle} /></Aparecer>)}
+  </View> : null;
+  return <View style={styles.grupo}>
+    {grupo?.categoriaNombre ? <Text style={styles.secundario}>{grupo.categoriaNombre}</Text> : null}
+    {seccion('Profesionales en tu zona', directo)}
+    {seccion('Alternativas cercanas', cercanos, 'Confirma con el profesional si puede desplazarse a tu ubicación.')}
+    {seccion(grupo?.alcance === 'todos' ? 'Profesionales sin filtro geográfico' : 'Otras opciones', otros,
+      'Confirma con el profesional si puede atender en tu ubicación.')}
+    {buscando ? <ActivityIndicator color="#0F766E" accessibilityLabel="Consultando profesionales" /> : grupo?.error ? <>
+      <Text accessibilityRole="alert" style={styles.error}>{grupo.error}</Text>
+      <Accion titulo="Reintentar recomendaciones" onPress={onReintentar} />
+    </> : !mostrados.length ? <Text style={styles.secundario}>{grupo?.sinReferencia && grupo.alcance === 'automatico'
+      ? 'No se pudo comprobar la cercanía de otras opciones. Puedes pedir profesionales sin filtro geográfico.'
+      : 'No encontramos más profesionales con estos criterios.'}</Text> : null}
+    {!buscando && !grupo?.error && (grupo?.incompleto || mostrados.length < grupo?.lista?.length)
+      ? <Accion titulo="Ver más profesionales" onPress={onMas} /> : null}
+  </View>;
 }
 
 export default function AsistenteFotoModal(props) {
@@ -92,7 +156,8 @@ export default function AsistenteFotoModal(props) {
   return <ConversacionAsistente key={usuario.id} usuarioId={usuario.id} {...props} />;
 }
 
-function ConversacionAsistente({ usuarioId, visible, onCerrar, onVisual, onDetalle }) {
+function ConversacionAsistente({ usuarioId, visible, onCerrar, onDetalle }) {
+  const insets = useSafeAreaInsets();
   const [turnos, setTurnos] = useState([]);
   const [texto, setTexto] = useState('');
   const [foto, setFoto] = useState(null);
@@ -104,30 +169,50 @@ function ConversacionAsistente({ usuarioId, visible, onCerrar, onVisual, onDetal
   const [catalogoError, setCatalogoError] = useState(false);
   const [reintentoCatalogo, setReintentoCatalogo] = useState(0);
   const [ubicacion, setUbicacion] = useState(null);
-  const [zonaManual, setZonaManual] = useState(null);
-  const [revisionGps, setRevisionGps] = useState(0);
+  const [origen, setOrigen] = useState(null);
   const [gpsSinDireccion, setGpsSinDireccion] = useState(false);
-  const [buscandoAlternativas, setBuscandoAlternativas] = useState(false);
   const [buscandoZona, setBuscandoZona] = useState(false);
   const [ubicacionError, setUbicacionError] = useState('');
   const [elegirZona, setElegirZona] = useState(false);
-  const [filtroZona, setFiltroZona] = useState('');
   const [preferencias, setPreferencias] = useState(null);
   const [consulta, setConsulta] = useState(null);
   const [confirmacion, setConfirmacion] = useState(null);
-  const [resultados, setResultados] = useState(null);
-  const [errorResultados, setErrorResultados] = useState(false);
-  const [pagina, setPagina] = useState(0);
+  const [grupos, setGrupos] = useState({});
   const [hidratado, setHidratado] = useState(false);
   const [borrando, setBorrando] = useState(false);
   const [errorAlmacenamiento, setErrorAlmacenamiento] = useState('');
-  const [menu, setMenu] = useState(false);
+  const [menu, setMenu] = useState(null);
+  const [animar, setAnimar] = useState(false);
   const [fotoAmpliada, setFotoAmpliada] = useState(null);
   const [errorAmpliada, setErrorAmpliada] = useState(false);
   const trabajo = useRef(null);
   const peticion = useRef(null);
   const scroll = useRef(null);
-  const resultadosActuales = useRef(null);
+  const entrada = useRef(null);
+  const seguirFinal = useRef(true);
+  const turnosNuevos = useRef(new WeakSet()).current;
+  const recomendacionesNuevas = useRef(new WeakSet()).current;
+  const agregarTurno = useCallback((contenido) => {
+    const turno = { id: nuevoId(), ...contenido };
+    turnosNuevos.add(turno);
+    setTurnos((actual) => [...actual, turno].slice(-MAX_TURNOS));
+    return turno.id;
+  }, [turnosNuevos]);
+
+  useEffect(() => {
+    if (!visible) return undefined;
+    seguirFinal.current = true;
+    let vigente = true;
+    let respondioEvento = false;
+    const suscripcion = AccessibilityInfo.addEventListener('reduceMotionChanged', (reducido) => {
+      respondioEvento = true;
+      if (vigente) setAnimar(!reducido);
+    });
+    AccessibilityInfo.isReduceMotionEnabled().then((reducido) => {
+      if (vigente && !respondioEvento) setAnimar(!reducido);
+    }).catch(() => {});
+    return () => { vigente = false; suscripcion.remove(); };
+  }, [visible]);
   const bloqueado = useRef(false);
   const revision = useRef(revisionAsistente(usuarioId));
 
@@ -136,20 +221,15 @@ function ConversacionAsistente({ usuarioId, visible, onCerrar, onVisual, onDetal
     cargarConversacionAsistente(usuarioId, revision.current).then((guardada) => {
       if (!vigente) return;
       if (guardada) {
-        setTurnos((guardada.turnos ?? []).slice(-MAX_TURNOS));
+        const mensajes = (guardada.turnos ?? []).slice(-MAX_TURNOS).map((turno) =>
+          turno.id ? turno : { ...turno, id: nuevoId() });
+        setTurnos(mensajes);
+        setGrupos(restaurarGrupos(guardada, mensajes));
         setPreferencias(guardada.preferencias ?? null);
-        setConsulta(guardada.consulta ?? null);
-        setConfirmacion(guardada.confirmacion?.motivo === 'conflicto_no_resuelto' ? guardada.confirmacion : null);
-        const gps = guardada.revisionGps ?? 0;
-        const manual = guardada.revisionGps === undefined ? null : guardada.zona ?? null;
-        setRevisionGps(gps);
-        setZonaManual(manual);
-        const actuales = guardada.resultados?.key === claveConsulta(guardada.consulta, manual, gps)
-          ? guardada.resultados : null;
-        resultadosActuales.current = actuales;
-        setResultados(guardada.listaVisible ? actuales?.lista ?? null : null);
-        const total = actuales?.lista.length ?? 0;
-        setPagina(Math.max(0, Math.min(guardada.pagina ?? 0, Math.ceil(total / PROFESIONALES_POR_PAGINA) - 1)));
+        const ultimoAsistente = [...mensajes].reverse().find((turno) => turno.rol === 'ASISTENTE');
+        setConfirmacion(guardada.confirmacion?.motivo === 'conflicto_no_resuelto'
+          ? { ...guardada.confirmacion, turnoId: guardada.confirmacion.turnoId ?? ultimoAsistente?.id } : null);
+        setOrigen(guardada.origen ?? (guardada.zona ? { origen: 'manual', zona: guardada.zona, localidad: nombreZona(guardada.zona) } : null));
       }
       setHidratado(true);
     }).catch(() => {
@@ -173,105 +253,93 @@ function ConversacionAsistente({ usuarioId, visible, onCerrar, onVisual, onDetal
     trabajo.current = null;
   }, []);
 
-  const zona = zonaManual;
   const categoria = catalogos?.categorias.find((item) => item.id === consulta?.categoriaId);
-  const zonaValida = catalogos?.zonas.find((item) => item.id === zona?.id);
-  useEffect(() => {
-    if (visible && zona && catalogos && !catalogoError && !zonaValida) setZonaManual(null);
-  }, [visible, zona, catalogos, catalogoError, zonaValida]);
-  const totalPaginas = Math.ceil((resultados?.length ?? 0) / PROFESIONALES_POR_PAGINA);
-  const filtro = filtroZona.trim().toLowerCase();
-  const zonas = (catalogos?.zonas ?? [])
-    .filter((item) => nombreZona(item).toLowerCase().includes(filtro));
 
   useEffect(() => {
     if (!hidratado || borrando || !turnos.length) return;
-    const actual = resultadosActuales.current;
-    const lista = actual?.lista.slice(0, MAX_RESULTADOS_GUARDADOS).map((servicio) => ({
-      id: servicio.id, perfilTrabajadorId: servicio.perfilTrabajadorId, titulo: servicio.titulo,
-      tarifaMinima: servicio.tarifaMinima,
-      coberturaDirecta: servicio.coberturaDirecta, zonaReferencia: servicio.zonaReferencia,
-      porRadio: servicio.porRadio, porZona: servicio.porZona, origenDistancia: servicio.origenDistancia,
-      distanciaKm: Number.isFinite(servicio.distanciaKm) ? Math.round(servicio.distanciaKm) : null,
-      reputacion: servicio.reputacion ? {
-        promedioCalificacion: servicio.reputacion.promedioCalificacion, totalResenas: servicio.reputacion.totalResenas,
-      } : null,
-    }));
-    const zonaGuardada = zona ? {
-      id: zona.id, departamento: zona.departamento, municipio: zona.municipio, localidad: zona.localidad,
+    const guardados = {};
+    for (const turno of turnos) {
+      const grupo = grupos[turno.id];
+      if (!grupo?.lista) continue;
+      const lista = grupo.lista.slice(0, MAX_RESULTADOS_GUARDADOS).map(resumenProfesional);
+      guardados[turno.id] = {
+        lista, mostrados: Math.min(grupo.mostrados, lista.length),
+        filtros: grupo.filtros, categoriaNombre: grupo.categoriaNombre, alcance: grupo.alcance,
+        excluir: grupo.excluir, sinReferencia: grupo.sinReferencia,
+        incompleto: Boolean(grupo.incompleto || grupo.lista.length > lista.length) };
+    }
+    const zona = origen?.zona;
+    const origenGuardado = origen?.origen === 'manual' ? {
+      origen: 'manual', localidad: origen.localidad, zona: zona ? {
+        id: zona.id, departamento: zona.departamento, municipio: zona.municipio, localidad: zona.localidad,
+      } : null, requierePunto: Boolean(origen.coordenadas || origen.requierePunto),
     } : null;
-    guardarConversacionAsistente(usuarioId, revision.current, {
-      turnos, preferencias, consulta, confirmacion, zona: zonaGuardada, pagina, revisionGps,
-      listaVisible: resultados !== null && actual?.key === claveConsulta(consulta, zona, revisionGps),
-      resultados: actual ? {
-        key: actual.key, filtros: actual.filtros, categoriaNombre: actual.categoriaNombre,
-        incompleto: actual.incompleto || actual.lista.length > MAX_RESULTADOS_GUARDADOS, lista,
-        sinReferencia: actual.sinReferencia,
-      } : null,
-    }).catch(() => setErrorAlmacenamiento('No se pudo guardar el historial en este dispositivo.'));
-  }, [usuarioId, hidratado, borrando, turnos, preferencias, consulta, confirmacion, zona, pagina, resultados, revisionGps]);
+    guardarConversacionAsistente(usuarioId, revision.current, { turnos, preferencias, confirmacion, grupos: guardados,
+      origen: origenGuardado }).catch(() => setErrorAlmacenamiento('No se pudo guardar el historial en este dispositivo.'));
+  }, [usuarioId, hidratado, borrando, turnos, preferencias, confirmacion, origen, grupos]);
 
   useEffect(() => {
-    if (!visible || !hidratado || !consulta || !categoria || !catalogos || catalogoError || (zona && !zonaValida)) return;
+    if (!visible || !hidratado || !consulta || (!catalogos && !catalogoError)) return;
     let vigente = true;
-    const { dia, tarifaMaxima, economico } = consulta;
-    const key = claveConsulta(consulta, zonaValida, revisionGps);
-    const anterior = resultadosActuales.current;
-    if (anterior?.key === key && !anterior.incompleto) {
-      setResultados(resultadosActuales.current.lista);
-      setErrorResultados(false);
-      return;
-    }
-    if (anterior?.key !== key) {
-      setResultados(null);
-      setPagina(0);
-    }
-    setErrorResultados(false);
+    const { alcance, dia, tarifaMaxima, economico, turnoId, excluir = [], conservar } = consulta;
+    const filtros = { categoria, diaSemana: dia, tarifaMaxima, economico };
     setUbicacionError('');
-    setBuscandoAlternativas(false);
-    setBuscandoZona(!zonaValida);
-    const filtros = { categoria, zona: zonaValida, diaSemana: dia, tarifaMaxima, economico };
     const buscar = async () => {
-      if (zonaValida) {
-        const lista = await recomendarProfesionales(filtros, () => vigente);
-        return { lista: lista.map((servicio) => ({ ...servicio, coberturaDirecta: true, porZona: true })), sinReferencia: false };
+      if (!categoria) throw new Error(catalogoError ? 'No se pudo consultar el catálogo.' : 'La categoría ya no está disponible.');
+      if (alcance === 'todos') return { lista: await recomendarProfesionales(filtros, () => vigente), sinReferencia: false };
+      let destino = origen;
+      if (destino?.origen === 'manual' && destino.requierePunto && !destino.coordenadas) {
+        throw new Error('Confirma de nuevo el punto en Cambiar ubicación para usar esa ubicación manual.');
       }
-      let gps;
-      try {
-        gps = await obtenerUbicacionBusqueda(() => vigente, true);
-      } catch (error) {
-        if (vigente) {
-          setBuscandoZona(false);
-          setUbicacionError(error.estado ? error.message : 'No pudimos obtener tu ubicación.');
-        }
-        return null;
+      if (!destino?.coordenadas && !destino?.zona) {
+        setBuscandoZona(true);
+        try { destino = await obtenerUbicacionBusqueda(() => vigente, true); }
+        catch (err) { if (vigente) setUbicacionError(err.estado ? err.message : 'No pudimos obtener tu ubicación.'); throw err; }
+        finally { if (vigente) setBuscandoZona(false); }
+        if (!vigente || !destino) return null;
+        setUbicacion(destino.direccion);
+        setGpsSinDireccion(!destino.direccion);
       }
-      if (!vigente || !gps) return null;
-      setUbicacion(gps.direccion);
-      setGpsSinDireccion(!gps.direccion);
-      setBuscandoZona(false);
-      return recomendarPorProximidad(filtros, catalogos.zonas, gps, () => vigente,
-        () => setBuscandoAlternativas(true));
+      if (destino.coordenadas && !destino.zona && !destino.direccion && origen) {
+        const direccion = await obtenerDireccionCobertura(destino.coordenadas).catch(() => null);
+        destino = { ...destino, direccion };
+      }
+      if (!vigente) return null;
+      return recomendarPorProximidad(filtros, catalogos.zonas, destino, () => vigente, alcance);
     };
-    buscar()
-      .then((resultado) => {
-        if (!vigente || !resultado) return;
-        const { lista, sinReferencia } = resultado;
-        resultadosActuales.current = { key, filtros: consulta, lista, categoriaNombre: categoria.nombre, sinReferencia };
-        setPagina((actual) => Math.max(0, Math.min(actual, Math.ceil(lista.length / PROFESIONALES_POR_PAGINA) - 1)));
-        setResultados(lista);
-      })
-      .catch(() => { if (vigente) setErrorResultados(true); });
+    buscar().then((resultado) => {
+      if (!vigente || !resultado) return;
+      const omitidos = new Set(excluir.map(Number));
+      const nuevos = resultado.lista.filter((item) => !omitidos.has(Number(item.perfilTrabajadorId)));
+      nuevos.forEach((item) => recomendacionesNuevas.add(item));
+      setGrupos((actual) => {
+        const anterior = conservar ? actual[turnoId] : null;
+        const lista = [...(anterior?.lista ?? []), ...nuevos];
+        return { ...actual, [turnoId]: {
+          lista, mostrados: anterior ? Math.min(lista.length, anterior.mostrados + PROFESIONALES_POR_PAGINA) : primero(lista, alcance),
+          categoriaNombre: categoria.nombre, filtros: consulta.filtros, alcance, excluir: anterior?.excluir ?? excluir,
+          sinReferencia: resultado.sinReferencia, incompleto: false,
+        } };
+      });
+    }).catch((err) => {
+      if (!vigente) return;
+      setGrupos((actual) => ({ ...actual, [turnoId]: { ...actual[turnoId], solicitud: consulta,
+        error: err.estado ? err.message : err.response || err.isAxiosError ? 'No se pudieron consultar los profesionales.'
+          : err.message || 'No se pudieron cargar las recomendaciones.' } }));
+    }).finally(() => { if (vigente) setConsulta((actual) => actual === consulta ? null : actual); });
     return () => { vigente = false; };
-  }, [visible, hidratado, consulta, categoria, zona, zonaValida, catalogos, catalogoError, revisionGps]);
+  }, [visible, hidratado, consulta, categoria, catalogos, catalogoError, origen, recomendacionesNuevas]);
 
-  const detectar = () => {
-    setUbicacionError('');
-    setZonaManual(null);
+  const solicitar = (turnoId, filtros, alcance = 'automatico', excluir = [], conservar = false) => {
+    setConsulta({ ...filtros, turnoId, filtros, alcance, excluir, conservar });
+  };
+
+  const elegirOrigen = (seleccion) => {
+    setOrigen(seleccion);
     setUbicacion(null);
+    setUbicacionError('');
     setGpsSinDireccion(false);
     setElegirZona(false);
-    setRevisionGps((actual) => actual + 1);
   };
 
   const seleccionarFoto = async (camara) => {
@@ -319,48 +387,62 @@ function ConversacionAsistente({ usuarioId, visible, onCerrar, onVisual, onDetal
       if (trabajo.current !== pendiente) return;
       if (typeof data?.mensaje !== 'string' || !data.mensaje.trim()) throw new Error();
 
-      setTurnos((actual) => [...actual, { rol: 'ASISTENTE', mensaje: data.mensaje,
-        aclaracionDeImagen: data.requiereConfirmacion === true }].slice(-MAX_TURNOS));
       const categoriaId = Number.isSafeInteger(data.categoriaId) && data.categoriaId > 0 ? data.categoriaId : null;
       const dia = DIAS.includes(data.dia) ? data.dia : null;
-      const tarifaMaxima = Number.isFinite(data.tarifaMaxima) &&
-        data.tarifaMaxima >= 0 && data.tarifaMaxima <= 10000 ? data.tarifaMaxima : null;
-      const filtros = { categoriaId, dia, tarifaMaxima, economico: data.economico === true };
+      const tarifaMaxima = Number.isFinite(data.tarifaMaxima) && data.tarifaMaxima >= 0 && data.tarifaMaxima <= 10000
+        ? data.tarifaMaxima : null;
+      const interpretados = { categoriaId, dia, tarifaMaxima, economico: data.economico === true };
+      const alcance = alcanceSolicitado(pendiente.mensaje);
+      const mas = data.intencion === 'MAS_RESULTADOS' || /\b(?:mas profesionales|mas opciones|mas resultados)\b/i.test(
+        pendiente.mensaje.normalize('NFD').replace(/[\u0300-\u036f]/g, ''));
+      const anterior = pendiente.grupo;
+      const previos = anterior?.filtros ?? pendiente.preferencias;
+      const continuar = (alcance || mas) && previos?.categoriaId && (!categoriaId || categoriaId === previos.categoriaId);
+      const filtros = continuar ? {
+        categoriaId: previos.categoriaId,
+        dia: dia ?? previos.dia,
+        tarifaMaxima: tarifaMaxima ?? previos.tarifaMaxima,
+        economico: interpretados.economico || previos.economico,
+      } : interpretados;
+      const accion = !data.requiereConfirmacion && !data.posiblePeligro && filtros?.categoriaId &&
+        (alcance || mas || (data.buscar && !data.requiereInformacion));
+      const turnoId = agregarTurno({ rol: 'ASISTENTE',
+        mensaje: accion && (alcance || mas) ? 'Voy a consultar las opciones disponibles.' : data.mensaje,
+        aclaracionDeImagen: data.requiereConfirmacion === true });
       if (data.requiereConfirmacion && categoriaId) {
-        setConfirmacion({ filtros, nombre: data.categoriaNombre, motivo: 'conflicto_no_resuelto' });
-        setConsulta(null);
+        setConfirmacion({ filtros: interpretados, nombre: data.categoriaNombre, motivo: 'conflicto_no_resuelto', turnoId });
         return;
       }
-      if (data.posiblePeligro) {
-        setConsulta(null);
+      if (!accion) return;
+      setPreferencias(filtros);
+      const mismosFiltros = anterior && JSON.stringify(filtros) === JSON.stringify(anterior.filtros);
+      const vistos = mismosFiltros ? [...new Set([...(anterior.excluir ?? []),
+        ...anterior.lista.slice(0, anterior.mostrados).map((item) => item.perfilTrabajadorId)])] : [];
+      if (mas && !alcance && mismosFiltros && !anterior.incompleto && anterior.lista.length > anterior.mostrados) {
+        const lista = anterior.lista.slice(anterior.mostrados);
+        setGrupos((actual) => ({
+          ...actual,
+          [pendiente.grupoId]: { ...anterior, lista: anterior.lista.slice(0, anterior.mostrados) },
+          [turnoId]: { ...anterior, excluir: vistos, lista, mostrados: Math.min(PROFESIONALES_POR_PAGINA, lista.length) },
+        }));
         return;
       }
-      const actual = resultadosActuales.current;
-      if (data.intencion === 'MAS_RESULTADOS' && !data.requiereInformacion && actual &&
-          (!categoriaId || JSON.stringify(filtros) === JSON.stringify(actual.filtros))) {
-        const paginas = Math.ceil(actual.lista.length / PROFESIONALES_POR_PAGINA);
-        setConsulta(actual.filtros);
-        setPagina((anterior) => Math.min(anterior + 1, Math.max(0, paginas - 1)));
-        if (pendiente.pagina + 1 >= paginas) setError('No hay más resultados para estos criterios.');
-      } else if (data.buscar && categoriaId && !data.requiereInformacion) {
-        setPreferencias(filtros);
-        setConsulta(filtros);
-        setRevisionGps((anterior) => anterior + 1);
-      } else if (data.requiereInformacion || data.intencion === 'FUERA_DE_ALCANCE') {
-        setConsulta(null);
-      }
+      const siguiente = alcance ?? (mas && mismosFiltros
+        ? (anterior.alcance === 'automatico' && !anterior.incompleto ? 'externos' : anterior.alcance) : 'automatico');
+      setConsulta({ ...filtros, filtros, turnoId, alcance: siguiente,
+        excluir: mas || alcance === 'externos' || alcance === 'cercanos' ? vistos : [] });
     } catch (err) {
       if (trabajo.current !== pendiente || controller.signal.aborted) return;
       const estado = err.response?.status;
       const mensaje = err.response?.data?.mensaje;
       setError([400, 413, 429, 502, 503].includes(estado) && typeof mensaje === 'string'
-        ? mensaje : 'No pudimos consultar al asistente. Puedes usar Buscar con foto.');
+        ? mensaje : 'No pudimos consultar al asistente. Puedes intentarlo de nuevo con texto o una foto.');
       setTexto((actual) => actual || pendiente.mensaje);
       setFoto((actual) => actual ?? pendiente.foto);
     } finally {
       if (trabajo.current === pendiente) finalizar();
     }
-  }, [finalizar]);
+  }, [agregarTurno, finalizar]);
 
   const recibirPrediccion = useCallback((predicciones) => {
     try {
@@ -386,7 +468,7 @@ function ConversacionAsistente({ usuarioId, visible, onCerrar, onVisual, onDetal
 
   const enviar = async () => {
     const mensaje = texto.trim();
-    if (!hidratado || borrando || bloqueado.current || seleccionando || (!mensaje && !foto)) return;
+    if (!hidratado || borrando || bloqueado.current || consulta || seleccionando || (!mensaje && !foto)) return;
     bloqueado.current = true;
     setError('');
     setConfirmacion(null);
@@ -394,7 +476,9 @@ function ConversacionAsistente({ usuarioId, visible, onCerrar, onVisual, onDetal
     const historial = turnos.filter((turno) => !turno.aclaracionDeImagen).slice(-8)
       .map(({ rol, mensaje: anterior }) => ({ rol, mensaje: anterior || 'Foto adjunta' }));
     const filtrosPrevios = confirmacion && preferencias ? { ...preferencias, categoriaId: null } : preferencias;
-    const pendiente = { mensaje, foto, historial, preferencias: filtrosPrevios, pagina };
+    const anterior = [...turnos].reverse().find((turno) => grupos[turno.id]?.lista);
+    const pendiente = { mensaje, foto, historial, preferencias: filtrosPrevios,
+      grupo: anterior ? grupos[anterior.id] : null, grupoId: anterior?.id };
     trabajo.current = pendiente;
     setTexto('');
     setFoto(null);
@@ -409,7 +493,7 @@ function ConversacionAsistente({ usuarioId, visible, onCerrar, onVisual, onDetal
       if (adjunto) pendiente.foto = { ...foto, adjunto };
       else setErrorAlmacenamiento('La foto no se pudo guardar o alcanzó el límite local. El análisis puede continuar.');
     }
-    setTurnos((actual) => [...actual, { rol: 'CLIENTE', mensaje, foto: !!foto, adjunto }].slice(-MAX_TURNOS));
+    agregarTurno({ rol: 'CLIENTE', mensaje, foto: !!foto, adjunto });
     if (foto) setImagenEnAnalisis(foto.base64);
     else consultar(null);
   };
@@ -417,27 +501,23 @@ function ConversacionAsistente({ usuarioId, visible, onCerrar, onVisual, onDetal
   const restablecer = async () => {
     if (borrando) return;
     setBorrando(true);
-    setMenu(false);
+    setMenu(null);
     setFotoAmpliada(null);
     peticion.current?.abort();
     finalizar();
-    resultadosActuales.current = null;
     setTurnos([]);
     setTexto('');
     setFoto(null);
     setPreferencias(null);
     setConsulta(null);
     setConfirmacion(null);
-    setResultados(null);
-    setErrorResultados(false);
-    setPagina(0);
+    setGrupos({});
     setUbicacion(null);
     setGpsSinDireccion(false);
-    setZonaManual(null);
+    setOrigen(null);
     setBuscandoZona(false);
     setUbicacionError('');
     setElegirZona(false);
-    setFiltroZona('');
     setError('');
     setErrorAlmacenamiento('');
     try {
@@ -454,7 +534,7 @@ function ConversacionAsistente({ usuarioId, visible, onCerrar, onVisual, onDetal
   };
 
   const confirmarBorrado = (nueva) => {
-    setMenu(false);
+    setMenu(null);
     Alert.alert(nueva ? '¿Iniciar una nueva conversación?' : '¿Eliminar conversación?',
       'Se eliminarán los mensajes, las fotos y las recomendaciones guardadas en este dispositivo.', [
         { text: 'Cancelar', style: 'cancel' },
@@ -464,7 +544,8 @@ function ConversacionAsistente({ usuarioId, visible, onCerrar, onVisual, onDetal
 
   const cerrar = () => {
     setFotoAmpliada(null);
-    setMenu(false);
+    setMenu(null);
+    setElegirZona(false);
     if (trabajo.current) {
       setTexto(trabajo.current.mensaje);
       setFoto(trabajo.current.foto);
@@ -479,137 +560,176 @@ function ConversacionAsistente({ usuarioId, visible, onCerrar, onVisual, onDetal
     setErrorAmpliada(false);
     setFotoAmpliada(uri);
   };
-  const cacheVisible = resultados !== null && resultadosActuales.current?.key === claveConsulta(consulta, zona, revisionGps);
-  const categoriaVisible = categoria?.nombre ?? (cacheVisible ? resultadosActuales.current?.categoriaNombre : null);
-  const mostrarResultados = consulta && categoriaVisible && ((!catalogoError && !ubicacionError && (!zona || zonaValida)) || cacheVisible);
+  const deshabilitarEntrada = !hidratado || borrando || ocupado || seleccionando || Boolean(consulta);
+  const puedeEnviar = !deshabilitarEntrada && Boolean(foto || texto.trim());
+  const textoUbicacion = origen?.localidad || (origen?.zona && nombreZona(origen.zona)) ||
+    (origen?.origen === 'manual' ? 'Ubicación manual' : buscandoZona ? 'Obteniendo ubicación…'
+      : (ubicacion && describirUbicacion(ubicacion)) || (gpsSinDireccion ? 'Ubicación GPS detectada' : 'Ubicación automática'));
+  const llevarAlFinal = () => {
+    if (seguirFinal.current) scroll.current?.scrollToEnd({ animated: false });
+  };
 
-  return <Modal visible={visible} animationType="slide" onRequestClose={() => {
+  return <Modal visible={visible} animationType={animar ? 'slide' : 'none'} onRequestClose={() => {
     if (fotoAmpliada) setFotoAmpliada(null);
-    else if (menu) setMenu(false);
+    else if (menu) setMenu(menu === 'acerca' ? 'opciones' : null);
+    else if (elegirZona) setElegirZona(false);
     else cerrar();
   }}>
-    <SafeAreaView style={styles.pantalla}>
+    <View style={styles.pantalla}>
+    <SafeAreaView style={[styles.pantalla, elegirZona && styles.chatOculto]}>
       <View style={styles.cabecera}>
-        <Text style={styles.titulo}>Asistente ConnectaOficios</Text>
-        <View style={styles.fila}>
-          <Pressable accessibilityLabel="Opciones de conversación" accessibilityRole="button"
-            onPress={() => setMenu((actual) => !actual)} disabled={borrando || seleccionando} hitSlop={5}>
-            <Ionicons name="ellipsis-horizontal" size={24} color="#101828" />
-          </Pressable>
-          <Pressable accessibilityLabel="Cerrar asistente" accessibilityRole="button" onPress={cerrar} hitSlop={5}>
-            <Ionicons name="close" size={25} color="#101828" />
-          </Pressable>
+        <Pressable accessibilityLabel="Volver" accessibilityRole="button" onPress={cerrar} style={styles.controlCabecera}>
+          <Ionicons name="arrow-back-outline" size={23} color="#101828" />
+        </Pressable>
+        <View style={styles.tituloGrupo}>
+          <Ionicons name="chatbubble-ellipses-outline" size={20} color="#0F766E" />
+          <Text accessibilityRole="header" style={styles.titulo}>Asistente inteligente</Text>
         </View>
+        <Pressable accessibilityLabel="Opciones de conversación" accessibilityRole="button" style={styles.controlCabecera}
+          onPress={() => { Keyboard.dismiss(); setMenu('opciones'); }} disabled={borrando || seleccionando}>
+          <Ionicons name="ellipsis-horizontal" size={23} color="#101828" />
+        </Pressable>
       </View>
-      {menu && <View style={styles.menu}>
-        <Accion titulo="Nueva conversación" onPress={() => confirmarBorrado(true)} />
-        <Accion titulo="Eliminar conversación" onPress={() => confirmarBorrado(false)} />
-      </View>}
+      <View style={styles.ubicacion}>
+        <Ionicons name="location-outline" size={17} color="#0F766E" />
+        <Text style={styles.localidad} numberOfLines={2}>{textoUbicacion}</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Cambiar ubicación" accessibilityState={{ expanded: elegirZona }}
+          style={styles.cambiarUbicacion}
+          onPress={() => { Keyboard.dismiss(); setElegirZona(true); }}>
+          <Text style={styles.accionTexto}>Cambiar</Text>
+        </Pressable>
+      </View>
       <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.contenido}
-          onContentSizeChange={() => scroll.current?.scrollToEnd({ animated: true })}>
-          <Text style={styles.secundario}>Gemini, un servicio externo de Google, procesa las descripciones.
-            Evita incluir nombres, direcciones, teléfonos o datos privados. La foto se analiza en el teléfono.</Text>
-          <View style={styles.fila}>
-            <Ionicons name="location-outline" size={18} color="#0F766E" />
-            <Text style={styles.secundario}>{zona ? nombreZona(zona) :
-              (buscandoZona ? 'Obteniendo ubicación…' : ubicacion ? describirUbicacion(ubicacion)
-                : gpsSinDireccion ? 'Ubicación GPS detectada' : 'Ubicación automática al buscar')}</Text>
-            <Pressable accessibilityRole="button" onPress={() => setElegirZona(!elegirZona)}>
-              <Text style={styles.accionTexto}>Cambiar ubicación</Text>
-            </Pressable>
-          </View>
+          onContentSizeChange={llevarAlFinal} onLayout={llevarAlFinal} scrollEventThrottle={32}
+          onScroll={({ nativeEvent: { contentSize, layoutMeasurement, contentOffset } }) => {
+            seguirFinal.current = contentSize.height - layoutMeasurement.height - contentOffset.y < 80;
+          }}>
           {!!ubicacionError && <Text style={styles.secundario}>{ubicacionError}</Text>}
           {catalogoError && <Accion titulo="Volver a cargar zonas y categorías" onPress={() => setReintentoCatalogo((n) => n + 1)} />}
-          {elegirZona && <>
-            {elegirZona && <TextInput style={styles.input} value={filtroZona}
-              onChangeText={setFiltroZona} placeholder="Buscar zona" accessibilityLabel="Buscar zona" />}
-            {zonas.map((item) => <Accion key={item.id} titulo={nombreZona(item)} onPress={() => {
-              setBuscandoZona(false);
-              setUbicacionError('');
-              setZonaManual(item);
-              setElegirZona(false);
-              setFiltroZona('');
-            }} />)}
-            <Accion titulo={consulta ? 'Usar mi ubicación' : 'Usar GPS al buscar'}
-              icono="navigate-outline" onPress={detectar} disabled={buscandoZona} />
-          </>}
-          {turnos.map((turno, i) => <View key={i}
-            style={[styles.burbuja, turno.rol === 'CLIENTE' && styles.cliente]}>
-            <Text style={styles.fuerte}>{turno.rol === 'CLIENTE' ? 'Tú' : 'Asistente'}</Text>
-            {!!turno.mensaje && <Text style={styles.mensaje}>{turno.mensaje}</Text>}
-            {turno.foto && <FotoMensaje key={turno.adjunto?.nombre ?? 'sin-archivo'}
-              uri={uriFotoAsistente(usuarioId, turno.adjunto)}
-              adjunto={turno.adjunto} ampliar={ampliar} />}
-          </View>)}
-          {confirmacion && <View style={styles.burbuja}>
-            <Text style={styles.mensaje}>Confirma la especialidad sugerida o aclara qué necesitas en el chat.</Text>
-            <Accion titulo={'Buscar ' + confirmacion.nombre} onPress={() => {
-              setPreferencias(confirmacion.filtros);
-              setConsulta(confirmacion.filtros);
-              setConfirmacion(null);
-            }} />
-          </View>}
-          {consulta && !mostrarResultados &&
-            <Text style={styles.secundario}>{!catalogos || catalogoError
-              ? 'La búsqueda necesita el catálogo local.'
-              : ubicacionError ? 'Confirma una zona de cobertura para buscar profesionales.'
-                : 'La categoría sugerida no está disponible. Puedes aclarar la necesidad o usar la búsqueda visual.'}</Text>}
-          {mostrarResultados && <View style={styles.grupo}>
-            <Text style={styles.fuerte}>Profesionales · {categoriaVisible}</Text>
-            {(!cacheVisible && buscandoAlternativas || cacheVisible && resultados.some((item) => item.coberturaDirecta === false)) &&
-              <Text style={styles.secundario}>Sin cobertura directa confirmada. {cacheVisible
-                ? 'Estas son alternativas por proximidad.' : 'Buscando alternativas por proximidad…'}</Text>}
-            {(consulta.dia || consulta.tarifaMaxima !== null || consulta.economico) && <Text style={styles.secundario}>
-              {[consulta.dia && 'Horario habitual: ' + consulta.dia.toLowerCase(),
-                consulta.tarifaMaxima !== null && 'Tarifa inicial hasta $' + consulta.tarifaMaxima + ' USD',
-                consulta.economico && 'Tarifa inicial más baja primero'].filter(Boolean).join(' · ')}
-            </Text>}
-            {errorResultados ? <Accion titulo="Reintentar recomendaciones" onPress={() => setConsulta({ ...consulta })} />
-              : !cacheVisible ? <ActivityIndicator color="#0F766E" accessibilityLabel="Consultando profesionales" />
-                : resultados.length === 0 ? <Text style={styles.secundario}>{resultadosActuales.current?.sinReferencia
-                  ? 'No pudimos verificar la proximidad de las zonas disponibles. Puedes seleccionar una zona.'
-                  : 'No encontramos profesionales para esa especialidad y esos filtros.'}</Text>
-                  : <>
-                    {resultados.slice(pagina * PROFESIONALES_POR_PAGINA, (pagina + 1) * PROFESIONALES_POR_PAGINA)
-                      .map((servicio) => <Profesional key={servicio.id} servicio={servicio}
-                        onDetalle={(id) => { cerrar(); onDetalle(id); }} />)}
-                    <PaginationControls currentPage={pagina} totalPages={totalPaginas} totalItems={resultados.length}
-                      currentItemCount={Math.min(PROFESIONALES_POR_PAGINA, resultados.length - pagina * PROFESIONALES_POR_PAGINA)}
-                      pageSize={PROFESIONALES_POR_PAGINA} onPrevious={() => setPagina(pagina - 1)} onNext={() => setPagina(pagina + 1)} />
-                  </>}
-          </View>}
+          {hidratado && !borrando && !turnos.length && !ocupado ? <View style={styles.inicio}>
+            <View style={styles.iconoInicio}><Ionicons name="chatbubble-ellipses-outline" size={28} color="#0F766E" /></View>
+            <Text accessibilityRole="header" style={styles.inicioTitulo}>¿En qué podemos ayudarte?</Text>
+            <Text style={styles.inicioTexto}>Describe el problema o adjunta una foto para encontrar profesionales.</Text>
+            <View style={styles.sugerencias}>
+              {SUGERENCIAS.map((sugerencia) => <Accion key={sugerencia} titulo={sugerencia} onPress={() => {
+                setTexto(sugerencia);
+                entrada.current?.focus();
+              }} />)}
+            </View>
+          </View> : null}
+          {turnos.map((turno) => {
+            const cliente = turno.rol === 'CLIENTE';
+            const grupo = grupos[turno.id];
+            return <React.Fragment key={turno.id}>
+              <Aparecer item={turno} pendientes={turnosNuevos} animar={animar}
+                style={[styles.filaMensaje, cliente && styles.filaCliente]}>
+                {!cliente ? <View style={styles.avatarAsistente}>
+                  <Ionicons name="chatbubble-ellipses-outline" size={17} color="#0F766E" />
+                </View> : null}
+                <View style={[styles.burbuja, cliente && styles.cliente]}>
+                  {!!turno.mensaje && <Text style={[styles.mensaje, cliente && styles.textoCliente]}>{turno.mensaje}</Text>}
+                  {turno.foto && <FotoMensaje key={turno.adjunto?.nombre ?? 'sin-archivo'}
+                    uri={uriFotoAsistente(usuarioId, turno.adjunto)} cliente={cliente} ampliar={ampliar} />}
+                </View>
+              </Aparecer>
+              {confirmacion?.turnoId === turno.id ? <View style={styles.burbuja}>
+                <Text style={styles.mensaje}>Confirma la especialidad sugerida o aclara qué necesitas en el chat.</Text>
+                <Accion titulo={'Buscar ' + confirmacion.nombre} disabled={Boolean(consulta)} onPress={() => {
+                  setPreferencias(confirmacion.filtros);
+                  solicitar(turno.id, confirmacion.filtros);
+                  setConfirmacion(null);
+                }} />
+              </View> : null}
+              <RecomendacionesGrupo grupo={grupo} buscando={consulta?.turnoId === turno.id} animar={animar}
+                pendientes={recomendacionesNuevas} onDetalle={(id) => { cerrar(); onDetalle(id); }}
+                onReintentar={() => { if (!consulta) setConsulta(grupo.solicitud); }}
+                onMas={() => {
+                  if (grupo.mostrados < grupo.lista.length) {
+                    setGrupos((actual) => ({ ...actual, [turno.id]: { ...actual[turno.id],
+                      mostrados: Math.min(grupo.lista.length, actual[turno.id].mostrados + PROFESIONALES_POR_PAGINA) } }));
+                  } else if (!consulta && grupo.incompleto) {
+                    solicitar(turno.id, grupo.filtros, grupo.alcance, [...(grupo.excluir ?? []),
+                      ...grupo.lista.map((item) => item.perfilTrabajadorId)], true);
+                  }
+                }} />
+            </React.Fragment>;
+          })}
           {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
           {!!errorAlmacenamiento && <Text accessibilityRole="alert" style={styles.error}>{errorAlmacenamiento}</Text>}
           {(!hidratado || borrando) && !errorAlmacenamiento &&
             <ActivityIndicator color="#0F766E" accessibilityLabel="Cargando conversación local" />}
-          {ocupado && <View style={styles.fila}><ActivityIndicator color="#0F766E" />
-            <Text style={styles.secundario}>{imagenEnAnalisis ? 'Analizando foto…' : 'Consultando al asistente…'}</Text>
+          {ocupado && <View style={styles.filaMensaje} accessible accessibilityLiveRegion="polite"
+            accessibilityLabel={imagenEnAnalisis ? 'Analizando foto' : 'Consultando al asistente'}>
+            <View style={styles.avatarAsistente}><Ionicons name="chatbubble-ellipses-outline" size={17} color="#0F766E" /></View>
+            <View style={[styles.burbuja, styles.puntos]}>
+              <View style={styles.punto} /><View style={styles.punto} /><View style={styles.punto} />
+            </View>
           </View>}
         </ScrollView>
         <View style={styles.compositor}>
-          {foto && <View style={styles.fila}>
-            <Image source={{ uri: foto.uri }} style={styles.foto} accessibilityLabel="Foto adjunta" />
-            <Accion titulo="Quitar foto" onPress={() => setFoto(null)} />
+          <Text style={styles.avisoPrivacidad}>
+            {hidratado && !turnos.length ? 'Google Gemini procesa el texto. Las fotos se reconocen en el teléfono. ' : ''}
+            Evita compartir datos personales.
+          </Text>
+          {foto && <View style={styles.adjuntoPendiente}>
+            <Image source={{ uri: foto.uri }} style={styles.foto} resizeMode="cover" accessibilityLabel="Foto adjunta" />
+            <Text style={styles.secundario}>Foto adjunta</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel="Quitar foto" style={styles.quitarFoto}
+              onPress={() => setFoto(null)} disabled={deshabilitarEntrada}>
+              <Ionicons name="close" size={18} color="#475467" />
+            </Pressable>
           </View>}
-          <TextInput style={styles.input} multiline maxLength={600} value={texto} onChangeText={setTexto}
-            placeholder="Describe qué necesitas" accessibilityLabel="Descripción del problema" />
-          <View style={styles.fila}>
-            <Accion titulo="Cámara" icono="camera-outline" disabled={!hidratado || borrando || ocupado || seleccionando} onPress={() => seleccionarFoto(true)} />
-            <Accion titulo="Galería" icono="images-outline" disabled={!hidratado || borrando || ocupado || seleccionando} onPress={() => seleccionarFoto(false)} />
-            <Accion titulo="Enviar" icono="send-outline" principal onPress={enviar}
-              disabled={!hidratado || borrando || ocupado || seleccionando || (!foto && !texto.trim())} />
+          <View style={styles.entradaFila}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Adjuntar foto" disabled={deshabilitarEntrada}
+              style={[styles.adjuntar, deshabilitarEntrada && styles.inactiva]} onPress={() => { Keyboard.dismiss(); setMenu('adjuntar'); }}>
+              <Ionicons name="add" size={25} color="#0F766E" />
+            </Pressable>
+            <TextInput ref={entrada} style={[styles.input, styles.entrada]} multiline maxLength={600} value={texto} onChangeText={setTexto}
+              placeholder="Describe qué necesitas" placeholderTextColor="#667085" accessibilityLabel="Descripción del problema" />
+            <Pressable accessibilityRole="button" accessibilityLabel="Enviar" disabled={!puedeEnviar}
+              style={[styles.enviar, !puedeEnviar && styles.inactiva]} onPress={() => {
+                seguirFinal.current = true;
+                enviar();
+                llevarAlFinal();
+              }}>
+              <Ionicons name="send" size={19} color="#FFFFFF" />
+            </Pressable>
           </View>
-          <Pressable accessibilityRole="button" onPress={() => { cerrar(); onVisual(); }} disabled={ocupado || seleccionando}>
-            <Text style={styles.accionTexto}>Usar solo búsqueda visual</Text>
-          </Pressable>
         </View>
         {visible && imagenEnAnalisis && <ClasificadorFoto imagen={imagenEnAnalisis}
           onResultado={recibirPrediccion} onError={errorFoto} />}
       </KeyboardAvoidingView>
+      {menu && <View style={styles.menuCapa} accessibilityViewIsModal>
+        <Pressable accessibilityRole="button" accessibilityLabel="Cancelar menú" style={styles.menuFondo}
+          onPress={() => setMenu(null)} />
+        <ScrollView style={styles.menuPanel} contentContainerStyle={[styles.menuContenido, { paddingBottom: 16 + insets.bottom }]}
+          keyboardShouldPersistTaps="handled">
+          <Text accessibilityRole="header" style={styles.menuTitulo}>
+            {menu === 'acerca' ? 'Acerca del asistente' : menu === 'adjuntar' ? 'Adjuntar foto' : 'Conversación'}
+          </Text>
+          {menu === 'acerca' ? <>
+            <Text style={styles.mensaje}>El texto y el contexto de la conversación se procesan con Gemini, un servicio externo de Google.</Text>
+            <Text style={styles.mensaje}>El reconocimiento de fotografías ocurre en tu teléfono. Solo se comparte la categoría detectada y su nivel de confianza. Las fotos del historial se conservan en este dispositivo.</Text>
+            <Text style={styles.mensaje}>Evita incluir nombres, direcciones exactas, teléfonos u otros datos personales.</Text>
+            <OpcionMenu icono="arrow-back-outline" titulo="Volver al menú" onPress={() => setMenu('opciones')} />
+          </> : menu === 'adjuntar' ? <>
+            <OpcionMenu icono="camera-outline" titulo="Cámara" onPress={() => { setMenu(null); seleccionarFoto(true); }} />
+            <OpcionMenu icono="images-outline" titulo="Galería" onPress={() => { setMenu(null); seleccionarFoto(false); }} />
+          </> : <>
+            <OpcionMenu icono="add-circle-outline" titulo="Nueva conversación" detalle="Empieza otra consulta."
+              onPress={() => confirmarBorrado(true)} />
+            <OpcionMenu icono="information-circle-outline" titulo="Acerca del asistente" detalle="Procesamiento de texto y fotos."
+              onPress={() => setMenu('acerca')} />
+            <OpcionMenu icono="trash-outline" titulo="Eliminar conversación" detalle="Borra el historial de este dispositivo."
+              onPress={() => confirmarBorrado(false)} peligro />
+          </>}
+          <OpcionMenu icono="close-outline" titulo="Cancelar" onPress={() => setMenu(null)} />
+        </ScrollView>
+      </View>}
       {!!fotoAmpliada && <View style={styles.ampliada} accessibilityViewIsModal>
         <Pressable accessibilityRole="button" accessibilityLabel="Cerrar foto ampliada"
-          style={styles.cerrarFoto} onPress={() => setFotoAmpliada(null)}>
+          style={[styles.cerrarFoto, { top: 10 + insets.top }]} onPress={() => setFotoAmpliada(null)}>
           <Ionicons name="close" size={28} color="#fff" />
         </Pressable>
         {errorAmpliada ? <Text style={styles.blanco}>Foto local no disponible.</Text>
@@ -617,37 +737,85 @@ function ConversacionAsistente({ usuarioId, visible, onCerrar, onVisual, onDetal
             accessibilityLabel="Foto ampliada" onError={() => setErrorAmpliada(true)} />}
       </View>}
     </SafeAreaView>
+    {elegirZona ? <EditorCoberturaScreen selectorCliente={{
+      inicial: origen, confirmar: elegirOrigen, cerrar: () => setElegirZona(false),
+    }} /> : null}
+    </View>
   </Modal>;
 }
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   pantalla: { flex: 1, backgroundColor: '#F8FAFC' },
-  cabecera: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 16 },
-  titulo: { fontSize: 19, fontWeight: '700', color: '#101828' },
-  contenido: { paddingHorizontal: 16, paddingBottom: 12, gap: 10 },
-  fila: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
+  cabecera: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, paddingVertical: 10,
+    backgroundColor: '#FFFFFF', borderBottomWidth: 1, borderColor: '#EAECF0' },
+  controlCabecera: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center',
+    borderRadius: 12, backgroundColor: '#F2F4F7' },
+  tituloGrupo: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  titulo: { fontSize: 18, fontWeight: '700', color: '#101828', flexShrink: 1 },
+  ubicacion: { flexDirection: 'row', gap: 6, alignItems: 'center', marginHorizontal: 16, marginTop: 8,
+    marginBottom: 4, paddingLeft: 10, borderRadius: 12, backgroundColor: '#F0FDFA' },
+  localidad: { flex: 1, fontSize: 13, fontWeight: '600', color: '#344054' },
+  cambiarUbicacion: { minHeight: 40, paddingHorizontal: 10, justifyContent: 'center' },
+  contenido: { flexGrow: 1, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 14, gap: 12 },
   grupo: { gap: 8 },
-  burbuja: { backgroundColor: '#fff', borderRadius: 12, padding: 12, gap: 4 },
-  cliente: { backgroundColor: '#F0FDFA', marginLeft: 20 },
-  mensaje: { color: '#101828' },
-  fuerte: { color: '#101828', fontWeight: '700' },
-  secundario: { color: '#475467', flexShrink: 1 },
-  compositor: { backgroundColor: '#fff', borderTopWidth: 1, borderColor: '#EAECF0', padding: 12, gap: 8 },
-  input: { backgroundColor: '#F2F4F7', padding: 10, borderRadius: 10, minHeight: 44, maxHeight: 96, color: '#101828' },
-  accion: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, minHeight: 42,
+  inicio: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 18, gap: 8 },
+  iconoInicio: { width: 50, height: 50, borderRadius: 16, backgroundColor: '#CCFBF1',
+    justifyContent: 'center', alignItems: 'center' },
+  inicioTitulo: { fontSize: 20, fontWeight: '700', color: '#101828', textAlign: 'center' },
+  inicioTexto: { fontSize: 14, lineHeight: 20, color: '#475467', textAlign: 'center', maxWidth: 300 },
+  sugerencias: { alignItems: 'center', alignSelf: 'stretch', gap: 5, marginTop: 4 },
+  filaMensaje: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+  filaCliente: { justifyContent: 'flex-end' },
+  avatarAsistente: { width: 30, height: 30, borderRadius: 10, backgroundColor: '#CCFBF1',
+    alignItems: 'center', justifyContent: 'center', marginTop: 3 },
+  burbuja: { maxWidth: '80%', flexShrink: 1, backgroundColor: '#FFFFFF', borderRadius: 16, borderTopLeftRadius: 6,
+    borderWidth: 1, borderColor: '#EAECF0', paddingHorizontal: 12, paddingVertical: 9, gap: 6 },
+  cliente: { backgroundColor: '#0F766E', borderColor: '#0F766E', borderTopLeftRadius: 16, borderTopRightRadius: 6 },
+  mensaje: { color: '#101828', fontSize: 15, lineHeight: 21 },
+  textoCliente: { color: '#FFFFFF' },
+  fuerte: { color: '#101828', fontWeight: '700', fontSize: 14 },
+  secundario: { color: '#475467', fontSize: 13, lineHeight: 18, flexShrink: 1 },
+  puntos: { flexDirection: 'row', alignItems: 'center', gap: 5, minHeight: 36 },
+  punto: { backgroundColor: '#0F766E', width: 5, height: 5, borderRadius: 3 },
+  compositor: { backgroundColor: '#FFFFFF', borderTopWidth: 1, borderColor: '#EAECF0', padding: 10, gap: 6 },
+  avisoPrivacidad: { color: '#475467', fontSize: 11, lineHeight: 15, paddingHorizontal: 4 },
+  entradaFila: { flexDirection: 'row', gap: 8, alignItems: 'flex-end' },
+  input: { backgroundColor: '#F2F4F7', paddingHorizontal: 12, paddingVertical: 9,
+    borderRadius: 12, minHeight: 44, maxHeight: 100, color: '#101828', fontSize: 14 },
+  entrada: { flex: 1, borderRadius: 22, textAlignVertical: 'center' },
+  adjuntar: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#F0FDFA',
+    alignItems: 'center', justifyContent: 'center' },
+  enviar: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#0F766E',
+    alignItems: 'center', justifyContent: 'center' },
+  adjuntoPendiente: { alignSelf: 'flex-start', backgroundColor: '#F2F4F7', padding: 4, borderRadius: 10,
+    flexDirection: 'row', alignItems: 'center', gap: 6 },
+  quitarFoto: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
+  accion: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, minHeight: 38,
     paddingHorizontal: 10, paddingVertical: 5, borderRadius: 10, backgroundColor: '#F0FDFA' },
-  principal: { backgroundColor: '#0F766E' },
-  accionTexto: { color: '#0F766E', fontWeight: '700', flexShrink: 1 },
-  blanco: { color: '#fff' },
+  accionTexto: { color: '#0F766E', fontSize: 13, fontWeight: '700', flexShrink: 1 },
+  blanco: { color: '#FFFFFF' },
   inactiva: { opacity: 0.45 },
   error: { color: '#B42318' },
-  foto: { width: 58, height: 58, borderRadius: 8 },
-  fotoMensaje: { width: '100%', maxWidth: 285, borderRadius: 12, overflow: 'hidden', backgroundColor: '#E4E7EC' },
+  foto: { width: 42, height: 34, borderRadius: 7 },
+  fotoMensaje: { width: 200, maxWidth: '100%', aspectRatio: 4 / 3, borderRadius: 10, overflow: 'hidden',
+    backgroundColor: '#F2F4F7' },
   imagenMensaje: { width: '100%', height: '100%' },
-  menu: { flexDirection: 'row', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8, paddingHorizontal: 16, paddingBottom: 8 },
+  chatOculto: { display: 'none' },
+  menuCapa: { ...StyleSheet.absoluteFillObject, justifyContent: 'flex-end' },
+  menuFondo: { ...StyleSheet.absoluteFillObject, backgroundColor: '#10182866' },
+  menuPanel: { backgroundColor: '#FFFFFF', borderTopLeftRadius: 22, borderTopRightRadius: 22, maxHeight: '85%', flexGrow: 0 },
+  menuContenido: { padding: 16, gap: 8 },
+  menuTitulo: { color: '#101828', fontSize: 18, fontWeight: '700', marginBottom: 2 },
+  opcionMenu: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 10, paddingVertical: 8,
+    backgroundColor: '#F8FAFC', minHeight: 44, borderRadius: 11 },
   ampliada: { ...StyleSheet.absoluteFillObject, backgroundColor: '#101828', alignItems: 'center', justifyContent: 'center' },
-  cerrarFoto: { position: 'absolute', top: 42, right: 18, zIndex: 1, padding: 10, borderRadius: 22, backgroundColor: '#344054' },
+  cerrarFoto: { position: 'absolute', right: 18, zIndex: 1, padding: 10, borderRadius: 22, backgroundColor: '#344054' },
   imagenAmpliada: { width: '100%', height: '85%' },
-  tarjeta: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, backgroundColor: '#fff', borderRadius: 12 },
+  tarjeta: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, padding: 10, backgroundColor: '#FFFFFF',
+    borderRadius: 12, borderWidth: 1, borderColor: '#EAECF0' },
+  detalleTarjeta: { fontSize: 12, color: '#475467', marginTop: 2 },
+  cobertura: { fontSize: 12, color: '#0F766E', marginTop: 2 },
+  verServicio: { flexDirection: 'row', alignSelf: 'flex-start', alignItems: 'center', gap: 3,
+    minHeight: 38, marginTop: 2 },
 });

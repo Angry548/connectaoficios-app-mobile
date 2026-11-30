@@ -2,7 +2,6 @@ import PaginationControls from '../../components/PaginationControls';
 import { usePagination, useLocalPagination } from '../../hooks/usePagination';
 import React, {
   useCallback,
-  useEffect,
   useState,
 } from 'react';
 import {
@@ -16,6 +15,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { useFocusEffect } from '@react-navigation/native';
 import { servicioService } from '../../services/servicioService';
 import { disponibilidadService } from '../../services/disponibilidadService';
 import { zonaCoberturaService } from '../../services/zonaCoberturaService';
@@ -43,6 +43,7 @@ export default function DetalleServicioScreen({
   const [disponibilidades, setDisponibilidades] =
     useState([]);
   const [zonas, setZonas] = useState([]);
+  const [errorZonas, setErrorZonas] = useState(false);
   const [perfilTrabajador, setPerfilTrabajador] =
     useState(null);
   const [usuarioTrabajador, setUsuarioTrabajador] =
@@ -67,6 +68,7 @@ export default function DetalleServicioScreen({
     }
     setCargando(true);
     setError('');
+    setErrorZonas(false);
     try {
       const servicioActual = await servicioService.obtenerPorId(servicioId);
       if (!horariosPagina.esActual(solicitudPagina)) return;
@@ -83,9 +85,11 @@ export default function DetalleServicioScreen({
       setDisponibilidades(horariosPagina.registrar(horariosDisponibles));
       const idsZonas = Array.isArray(servicioActual.zonasCoberturaIds) ? servicioActual.zonasCoberturaIds : [];
       if (idsZonas.length > 0) {
-        const zonasObtenidas = await Promise.all(idsZonas.map(id => zonaCoberturaService.obtenerPorId(id).catch(() => null)));
+        const zonasObtenidas = await Promise.allSettled(idsZonas.map(id => zonaCoberturaService.obtenerPorId(id)));
         if (!horariosPagina.esActual(solicitudPagina)) return;
-        setZonas(zonasObtenidas.filter(Boolean));
+        setZonas(zonasObtenidas.flatMap((resultado) =>
+          resultado.status === 'fulfilled' && resultado.value ? [resultado.value] : []));
+        setErrorZonas(zonasObtenidas.some((resultado) => resultado.status === 'rejected'));
       } else {
         setZonas([]);
       }
@@ -146,9 +150,9 @@ export default function DetalleServicioScreen({
     }
   }, [horariosPagina.pagina, servicioId]);
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     cargarDetalle();
-  }, [cargarDetalle]);
+  }, [cargarDetalle]));
 
   const obtenerTarifa = () => {
     if (!servicio) {
@@ -477,7 +481,24 @@ export default function DetalleServicioScreen({
             </Text>
           </View>
 
-          {zonas.length === 0 ? (
+          {servicio.radioCoberturaKm != null ? (
+            <View style={styles.zona}>
+              <View style={styles.iconoZona}>
+                <Ionicons name="navigate-outline" size={18} color="#0D9488" />
+              </View>
+              <View style={styles.zonaTexto}>
+                <Text style={styles.zonaPrincipal}>{servicio.localidadCobertura || 'Localidad no especificada'}</Text>
+                <Text style={styles.zonaSecundaria}>Radio de cobertura · {servicio.radioCoberturaKm} km</Text>
+              </View>
+            </View>
+          ) : null}
+          {servicio.radioCoberturaKm != null && zonas.length > 0 ? (
+            <Text style={styles.zonaSecundaria}>Zonas adicionales</Text>
+          ) : null}
+          {errorZonas ? (
+            <Text accessibilityRole="alert" style={styles.sinInformacion}>No se pudieron consultar todas las zonas asignadas.</Text>
+          ) : null}
+          {zonas.length === 0 && !errorZonas && servicio.radioCoberturaKm == null ? (
             <Text style={styles.sinInformacion}>
               El trabajador todavía no ha definido zonas de cobertura.
             </Text>

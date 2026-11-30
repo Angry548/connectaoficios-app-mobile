@@ -1,544 +1,269 @@
-import { listadosPaginados } from '../../services/listadosPaginados';
-import PaginationControls from '../../components/PaginationControls';
-import { usePagination, useLocalPagination } from '../../hooks/usePagination';
-import React, {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from 'react';
-import {
-  ActivityIndicator,
-  Alert,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
-import { zonaCoberturaService } from '../../services/zonaCoberturaService';
+import PaginationControls from '../../components/PaginationControls';
 import UbicacionCobertura from '../../components/profile/UbicacionCobertura';
-import { useAuth } from '../../context/AuthContext';
+import { usePagination, useLocalPagination } from '../../hooks/usePagination';
+import { listadosPaginados } from '../../services/listadosPaginados';
+import { leerCoberturaServicio, puntoDeCobertura } from '../../services/coberturaTrabajador';
+import { zonaCoberturaService } from '../../services/zonaCoberturaService';
 
-export default function ZonaCoberturaScreen({
-  route,
-  navigation,
-}) {
-  const servicioId = route?.params?.servicioId;
-  const { usuario } = useAuth();
-  const [desplazarPantalla, setDesplazarPantalla] = useState(true);
-  const [seleccionadas, setSeleccionadas] = useState([]);
-  const [zonasSeleccionadas, setZonasSeleccionadas] =
-    useState([]);
+const normalizar = (texto) => texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  .toLowerCase().replace(/(\d)\s*km\b/g, '$1 km').trim();
+const nombreZona = zonaCoberturaService.obtenerNombreZona;
+const idZona = (zona) => Number(zona.id);
+const mensajeError = (error, defecto) => error?.response?.data?.message || error?.response?.data?.mensaje || defecto;
+
+export default function ZonaCoberturaScreen({ route, navigation }) {
+  const { servicioId, coberturaGuardada } = route.params ?? {};
+  const [consulta, setConsulta] = useState(null);
+  const [errorCobertura, setErrorCobertura] = useState(false);
+  const [reintento, setReintento] = useState(0);
+  const [zonas, setZonas] = useState([]);
   const [busqueda, setBusqueda] = useState('');
-  const [resultados, setResultados] = useState([]);
   const [cargando, setCargando] = useState(true);
-  const [buscando, setBuscando] = useState(false);
-  const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState('');
+  const [guardando, setGuardando] = useState(false);
+  const bloqueo = useRef(false);
+
+  const [selectorVisible, setSelectorVisible] = useState(false);
+  const [busquedaCatalogo, setBusquedaCatalogo] = useState('');
+  const [resultados, setResultados] = useState([]);
+  const [pendientes, setPendientes] = useState([]);
+  const [buscando, setBuscando] = useState(false);
   const [errorBusqueda, setErrorBusqueda] = useState('');
-  const paginacion = useLocalPagination(zonasSeleccionadas, String(servicioId));
-  const resultadosPagina = usePagination(busqueda.trim());
-  const solicitudRef = useRef(0);
+  const [reintentoCatalogo, setReintentoCatalogo] = useState(0);
+
+  const registro = consulta && consulta.para === coberturaGuardada ? consulta.registro : coberturaGuardada;
+  const cargandoCobertura = !consulta && !coberturaGuardada && !errorCobertura;
+  const filtro = normalizar(busqueda);
+  const coincide = (texto) => filtro.split(/\s+/).every((palabra) => normalizar(texto).includes(palabra));
+  const zonasVisibles = zonas.filter((zona) => coincide(nombreZona(zona)));
+  const paginacion = useLocalPagination(zonasVisibles, servicioId + ':' + filtro);
+  const { pagina, registrar, setPagina, props: controlesCatalogo } = usePagination(busquedaCatalogo.trim());
+
+  useFocusEffect(useCallback(() => {
+    if (!servicioId) return undefined;
+    let vigente = true;
+    setErrorCobertura(false);
+    leerCoberturaServicio(servicioId).then((datos) => {
+      if (!vigente) return;
+      setConsulta({
+        para: coberturaGuardada,
+        registro: puntoDeCobertura(datos) ? { localidad: datos.localidad, radioKm: datos.ubicacion.radioKm } : null,
+      });
+    }).catch(() => { if (vigente) setErrorCobertura(true); });
+    return () => { vigente = false; };
+  }, [servicioId, coberturaGuardada, reintento]));
 
   const cargarDatos = useCallback(async () => {
-    if (!servicioId) {
-      setError(
-        'No se recibió el identificador del servicio.'
-      );
-      setCargando(false);
-      return;
-    }
-
     setCargando(true);
     setError('');
-
     try {
-      const ids =
-        await zonaCoberturaService.obtenerZonasDelServicio(
-          servicioId
-        );
-
-      const detalles =
-        await zonaCoberturaService.obtenerDetalleZonasPorIds(
-          ids
-        );
-
-      setSeleccionadas(ids);
-      setZonasSeleccionadas(detalles);
+      if (!servicioId) {
+        setError('No se recibió el identificador del servicio.');
+        return;
+      }
+      const ids = await zonaCoberturaService.obtenerZonasDelServicio(servicioId);
+      setZonas(await zonaCoberturaService.obtenerDetalleZonasPorIds(ids));
     } catch (err) {
-      const data = err?.response?.data;
-
-      setError(
-        data?.message ||
-          data?.mensaje ||
-          err?.message ||
-          'No se pudieron cargar las zonas de cobertura.'
-      );
+      setError(mensajeError(err, 'No se pudieron cargar las zonas de cobertura.'));
     } finally {
       setCargando(false);
     }
   }, [servicioId]);
 
-  useEffect(() => {
-    cargarDatos();
-  }, [cargarDatos]);
+  useEffect(() => { cargarDatos(); }, [cargarDatos]);
+  useEffect(() => { if (coberturaGuardada) setBusqueda(''); }, [coberturaGuardada]);
 
   useEffect(() => {
-    const texto = busqueda.trim();
-
-    if (texto.length < 2) {
-      setResultados([]);
-      setBuscando(false);
-      setErrorBusqueda('');
-      return;
-    }
-
-    const solicitudActual = ++solicitudRef.current;
-
-    const temporizador = setTimeout(async () => {
-      setBuscando(true);
-      setErrorBusqueda('');
-
+    if (!selectorVisible) return undefined;
+    const controller = new AbortController();
+    const texto = busquedaCatalogo.trim();
+    setBuscando(true);
+    setErrorBusqueda('');
+    setResultados([]);
+    const timer = setTimeout(async () => {
       try {
-        const data =
-          await listadosPaginados.zonas(resultadosPagina.pagina, texto);
-
-        if (
-          solicitudActual ===
-          solicitudRef.current
-        ) {
-          setResultados(resultadosPagina.registrar(data));
-        }
+        const paginaZonas = await listadosPaginados.zonas(pagina, texto || undefined, { signal: controller.signal });
+        if (!controller.signal.aborted) setResultados(registrar(paginaZonas).filter((zona) => zona.activo !== false));
       } catch (err) {
-        if (
-          solicitudActual ===
-          solicitudRef.current
-        ) {
-          setResultados([]);
-          setErrorBusqueda(
-            err?.response?.data?.message ||
-              err?.response?.data?.mensaje ||
-              err?.message ||
-              'No se pudieron buscar las zonas.'
-          );
-        }
+        if (!controller.signal.aborted) setErrorBusqueda(mensajeError(err, 'No se pudo consultar el catálogo.'));
       } finally {
-        if (
-          solicitudActual ===
-          solicitudRef.current
-        ) {
-          setBuscando(false);
-        }
+        if (!controller.signal.aborted) setBuscando(false);
       }
-    }, 350);
+    }, texto ? 350 : 0);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [selectorVisible, busquedaCatalogo, pagina, registrar, reintentoCatalogo]);
 
-    return () => clearTimeout(temporizador);
-  }, [resultadosPagina.pagina, busqueda]);
-
-  const estaSeleccionada = (id) =>
-    seleccionadas.includes(Number(id));
-
-  const alternarZona = (zona) => {
-    const zonaId = Number(zona.id);
-
-    if (estaSeleccionada(zonaId)) {
-      setSeleccionadas((actuales) =>
-        actuales.filter(
-          (actual) => actual !== zonaId
-        )
-      );
-      setZonasSeleccionadas((actuales) =>
-        actuales.filter(
-          (actual) =>
-            Number(actual.id) !== zonaId
-        )
-      );
+  const editar = () => {
+    if (bloqueo.current) return;
+    Keyboard.dismiss();
+    navigation.navigate('EditorCobertura', { servicioId });
+  };
+  const accionInferior = () => {
+    if (!registro) {
+      editar();
       return;
     }
-
-    setSeleccionadas((actuales) => [
-      ...actuales,
-      zonaId,
-    ]);
-
-    setZonasSeleccionadas((actuales) => {
-      if (
-        actuales.some(
-          (actual) =>
-            Number(actual.id) === zonaId
-        )
-      ) {
-        return actuales;
-      }
-
-      return [...actuales, zona];
-    });
+    Keyboard.dismiss();
+    setPendientes([]);
+    setBusquedaCatalogo('');
+    setPagina(0);
+    setResultados([]);
+    setErrorBusqueda('');
+    setBuscando(true);
+    setSelectorVisible(true);
+  };
+  const cerrarCatalogo = () => {
+    if (!bloqueo.current) setSelectorVisible(false);
   };
 
-  const guardar = async () => {
-    if (guardando) {
-      return;
-    }
-
+  const persistir = async ({ agregar = [], quitar } = {}) => {
+    if (bloqueo.current) return;
+    bloqueo.current = true;
     setGuardando(true);
-
     try {
-      await zonaCoberturaService.guardarZonasDelServicio(
-        servicioId,
-        seleccionadas
-      );
-
-      Alert.alert(
-        'Zonas actualizadas',
-        'Las zonas de cobertura fueron guardadas correctamente.',
-        [
-          {
-            text: 'Aceptar',
-            onPress: () => navigation.goBack(),
-          },
-        ]
-      );
-    } catch (err) {
-      const data = err?.response?.data;
-      let mensaje =
-        data?.message ||
-        data?.mensaje ||
-        err?.message ||
-        'No se pudieron guardar las zonas de cobertura.';
-
-      if (
-        data?.errors &&
-        typeof data.errors === 'object'
-      ) {
-        const mensajes = Object.values(data.errors)
-          .flat()
-          .filter(Boolean);
-
-        if (mensajes.length > 0) {
-          mensaje = mensajes.join('\n');
-        }
+      const actuales = await zonaCoberturaService.obtenerZonasDelServicio(servicioId);
+      const ids = [...new Set([...actuales, ...agregar.map(idZona)])].filter((id) => id !== quitar);
+      const detalles = new Map([...zonas, ...agregar].map((zona) => [idZona(zona), zona]));
+      const faltantes = ids.filter((id) => !detalles.has(id));
+      const recuperadas = await zonaCoberturaService.obtenerDetalleZonasPorIds(faltantes);
+      recuperadas.forEach((zona) => detalles.set(idZona(zona), zona));
+      await zonaCoberturaService.guardarZonasDelServicio(servicioId, ids);
+      setZonas(ids.map((id) => detalles.get(id)).filter(Boolean));
+      setError('');
+      if (agregar.length) {
+        setSelectorVisible(false);
+        setBusqueda('');
       }
-
-      Alert.alert(
-        'No se pudieron guardar',
-        mensaje
-      );
+      Alert.alert(quitar === undefined ? 'Zonas guardadas' : 'Zona eliminada',
+        quitar === undefined ? 'Se actualizaron las zonas adicionales del servicio.' : 'La zona se quitó de este servicio.');
+    } catch (err) {
+      Alert.alert('No se pudieron actualizar las zonas', mensajeError(err, 'Intenta nuevamente.'));
     } finally {
+      bloqueo.current = false;
       setGuardando(false);
     }
   };
 
-  const obtenerTituloZona = (zona) =>
-    zona.localidad ||
-    zona.municipio ||
-    'Zona de cobertura';
+  const confirmarEliminacion = (zona) => Alert.alert('Eliminar zona adicional', nombreZona(zona), [
+    { text: 'Cancelar', style: 'cancel' },
+    { text: 'Eliminar', style: 'destructive', onPress: () => persistir({ quitar: idZona(zona) }) },
+  ]);
 
-  const obtenerUbicacion = (zona) =>
-    [
-      zona.localidad ? zona.municipio : null,
-      zona.departamento,
-    ]
-      .filter(Boolean)
-      .join(', ');
+  const encabezado = (titulo, subtitulo, volver) => (
+    <View style={styles.encabezado}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Volver" style={styles.botonVolver} onPress={volver}>
+        <Ionicons name="arrow-back" size={24} color="#101828" />
+      </Pressable>
+      <View style={styles.encabezadoTexto}>
+        <Text style={styles.titulo}>{titulo}</Text>
+        <Text style={styles.subtitulo}>{subtitulo}</Text>
+      </View>
+      <View style={styles.espacio} />
+    </View>
+  );
 
-  if (cargando) {
-    return (
-      <SafeAreaView style={styles.contenedor}>
-        <View style={styles.centro}>
-          <ActivityIndicator size="large" />
-          <Text style={styles.textoCarga}>
-            Cargando zonas seleccionadas...
-          </Text>
-        </View>
-      </SafeAreaView>
-    );
-  }
+  const buscador = (valor, actualizar, placeholder) => (
+    <View style={styles.buscadorContenedor}>
+      <View style={styles.buscador}>
+        <Ionicons name="search-outline" size={20} color="#667085" />
+        <TextInput style={styles.inputBusqueda} value={valor} onChangeText={actualizar}
+          placeholder={placeholder} accessibilityLabel={placeholder} placeholderTextColor="#98A2B3" autoCorrect={false} />
+        {valor ? <Pressable accessibilityRole="button" accessibilityLabel="Limpiar búsqueda" onPress={() => actualizar('')}>
+          <Ionicons name="close-circle" size={20} color="#98A2B3" />
+        </Pressable> : null}
+      </View>
+    </View>
+  );
+
+  const contenidoZona = (zona, seleccionada) => <>
+    <View style={[styles.iconoZona, seleccionada && styles.iconoZonaSeleccionada]}>
+      <Ionicons name="location-outline" size={22} color={seleccionada ? '#FFFFFF' : '#0D9488'} />
+    </View>
+    <View style={styles.zonaContenido}>
+      <Text style={styles.municipio}>{zona.localidad || zona.municipio || 'Zona de cobertura'}</Text>
+      <Text style={styles.departamento}>{[zona.localidad ? zona.municipio : null, zona.departamento].filter(Boolean).join(', ')}</Text>
+    </View>
+  </>;
+
+  const botonInferior = (texto, icono, accion, inactivo) => (
+    <View style={styles.pie}>
+      <Pressable accessibilityRole="button" style={[styles.botonGuardar, inactivo && styles.botonDeshabilitado]}
+        onPress={accion} disabled={inactivo}>
+        {guardando ? <ActivityIndicator size="small" color="#FFFFFF" />
+          : <Ionicons name={icono} size={21} color="#FFFFFF" />}
+        <Text style={styles.botonGuardarTexto}>{guardando ? 'Guardando...' : texto}</Text>
+      </Pressable>
+    </View>
+  );
 
   return (
     <SafeAreaView style={styles.contenedor}>
-      <View style={styles.encabezado}>
-        <Pressable
-          style={styles.botonVolver}
-          onPress={() => navigation.goBack()}
-        >
-          <Ionicons
-            name="arrow-back"
-            size={24}
-            color="#101828"
-          />
-        </Pressable>
-
-        <View style={styles.encabezadoTexto}>
-          <Text style={styles.titulo}>
-            Zonas de cobertura
-          </Text>
-          <Text style={styles.subtitulo}>
-            Define dónde brindas el servicio
-          </Text>
-        </View>
-
-        <View style={styles.espacio} />
-      </View>
-
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={styles.contenido}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-        scrollEnabled={desplazarPantalla}
-      >
-        {servicioId && usuario?.id ? <UbicacionCobertura key={usuario.id + ':' + servicioId}
-          servicioId={servicioId} usuarioId={usuario.id} onInteractuarMapa={(activo) => setDesplazarPantalla(!activo)} /> : null}
-        <View style={styles.buscadorContenedor}>
-          <Text style={styles.seccionTitulo}>Zonas adicionales del catálogo</Text>
-          <View style={styles.buscador}>
-            <Ionicons
-              name="search-outline"
-              size={20}
-              color="#667085"
-            />
-            <TextInput
-              style={styles.inputBusqueda}
-              value={busqueda}
-              onChangeText={setBusqueda}
-              placeholder="Escribe municipio, departamento o localidad"
-              placeholderTextColor="#98A2B3"
-              autoCorrect={false}
-            />
-            {busqueda ? (
-              <Pressable
-                onPress={() => setBusqueda('')}
-              >
-                <Ionicons
-                  name="close-circle"
-                  size={20}
-                  color="#98A2B3"
-                />
-              </Pressable>
-            ) : null}
-          </View>
-
-          <Text style={styles.resumen}>
-            {seleccionadas.length === 1
-              ? '1 zona seleccionada'
-              : `${seleccionadas.length} zonas seleccionadas`}
-          </Text>
-        </View>
-
-        {error ? (
-          <View style={styles.error}>
-            <Ionicons
-              name="alert-circle-outline"
-              size={22}
-              color="#B42318"
-            />
-            <Text style={styles.errorTexto}>
-              {error}
-            </Text>
-            <Pressable onPress={cargarDatos}>
-              <Text style={styles.reintentar}>
-                Reintentar
-              </Text>
-            </Pressable>
-          </View>
-        ) : null}
-
-        {zonasSeleccionadas.length > 0 ? (
-          <View style={styles.seccion}>
-            <Text style={styles.seccionTitulo}>
-              Zonas seleccionadas
-            </Text>
-
-            {paginacion.items.map((zona) => (
-              <Pressable
-                key={zona.id}
-                style={[
-                  styles.zona,
-                  styles.zonaSeleccionada,
-                ]}
-                onPress={() =>
-                  alternarZona(zona)
-                }
-              >
-                <View
-                  style={[
-                    styles.iconoZona,
-                    styles.iconoZonaSeleccionada,
-                  ]}
-                >
-                  <Ionicons
-                    name="location-outline"
-                    size={22}
-                    color="#FFFFFF"
-                  />
-                </View>
-
-                <View style={styles.zonaContenido}>
-                  <Text style={styles.municipio}>
-                    {obtenerTituloZona(zona)}
-                  </Text>
-                  <Text style={styles.departamento}>
-                    {obtenerUbicacion(zona)}
-                  </Text>
-                </View>
-
-                <Ionicons
-                  name="checkmark-circle"
-                  size={25}
-                  color="#0D9488"
-                />
-              </Pressable>
-            ))}
-        {!cargando && !error ? <PaginationControls {...paginacion.props} loading={cargando} /> : null}
-          </View>
-        ) : null}
-
+      {encabezado('Zonas de cobertura', 'Define dónde brindas el servicio', () => navigation.goBack())}
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.contenido}
+        keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+        {buscador(busqueda, setBusqueda, 'Buscar por localidad o radio')}
+        {servicioId ? <UbicacionCobertura registro={registro} cargando={cargandoCobertura} error={errorCobertura}
+          reintentar={() => setReintento((valor) => valor + 1)} editar={editar} coincide={coincide} /> : null}
+        {error ? <View style={styles.error}>
+          <Ionicons name="alert-circle-outline" size={22} color="#B42318" />
+          <Text style={styles.errorTexto}>{error}</Text>
+          <Pressable accessibilityRole="button" onPress={cargarDatos}><Text style={styles.reintentar}>Reintentar</Text></Pressable>
+        </View> : null}
         <View style={styles.seccion}>
-          <Text style={styles.seccionTitulo}>
-            Buscar zonas
-          </Text>
-
-          {busqueda.trim().length === 0 ? (
-            <View style={styles.vacio}>
-              <Ionicons
-                name="search-outline"
-                size={42}
-                color="#98A2B3"
-              />
-              <Text style={styles.vacioTitulo}>
-                Busca una zona
-              </Text>
-              <Text style={styles.vacioTexto}>
-                No cargamos todas las zonas. Escribe al menos 2 caracteres para consultar hasta 10 coincidencias.
-              </Text>
+          <Text style={styles.seccionTitulo}>Zonas adicionales</Text>
+          {cargando ? <ActivityIndicator color="#2563EB" /> : null}
+          {!cargando && !zonasVisibles.length && !error ? <Text style={styles.ayuda}>
+            {filtro ? 'No hay zonas adicionales que coincidan.' : 'Todavía no hay zonas adicionales.'}
+          </Text> : null}
+          {paginacion.items.map((zona) => (
+            <View key={zona.id} style={[styles.zona, styles.zonaSeleccionada]}>
+              {contenidoZona(zona, true)}
+              <Pressable accessibilityRole="button" accessibilityLabel={'Eliminar ' + nombreZona(zona)}
+                hitSlop={10} disabled={guardando || cargando} onPress={() => confirmarEliminacion(zona)}>
+                <Ionicons name="trash-outline" size={22} color="#667085" />
+              </Pressable>
             </View>
-          ) : busqueda.trim().length < 2 ? (
-            <Text style={styles.ayuda}>
-              Escribe al menos 2 caracteres para buscar.
-            </Text>
-          ) : buscando ? (
-            <View style={styles.estadoBusqueda}>
-              <ActivityIndicator size="small" />
-              <Text style={styles.estadoBusquedaTexto}>
-                Buscando coincidencias...
-              </Text>
-            </View>
-          ) : errorBusqueda ? (
-            <Text style={styles.errorBusqueda}>
-              {errorBusqueda}
-            </Text>
-          ) : resultados.length === 0 ? (
-            <View style={styles.vacio}>
-              <Ionicons
-                name="location-outline"
-                size={42}
-                color="#98A2B3"
-              />
-              <Text style={styles.vacioTitulo}>
-                Sin coincidencias
-              </Text>
-              <Text style={styles.vacioTexto}>
-                No encontramos zonas activas para esa búsqueda.
-              </Text>
-            </View>
-          ) : (
-            resultados.map((zona) => {
-              const seleccionada =
-                estaSeleccionada(zona.id);
-
-              return (
-                <Pressable
-                  key={zona.id}
-                  style={[
-                    styles.zona,
-                    seleccionada &&
-                      styles.zonaSeleccionada,
-                  ]}
-                  onPress={() =>
-                    alternarZona(zona)
-                  }
-                >
-                  <View
-                    style={[
-                      styles.iconoZona,
-                      seleccionada &&
-                        styles.iconoZonaSeleccionada,
-                    ]}
-                  >
-                    <Ionicons
-                      name="location-outline"
-                      size={22}
-                      color={
-                        seleccionada
-                          ? '#FFFFFF'
-                          : '#0D9488'
-                      }
-                    />
-                  </View>
-
-                  <View style={styles.zonaContenido}>
-                    <Text style={styles.municipio}>
-                      {obtenerTituloZona(zona)}
-                    </Text>
-                    <Text style={styles.departamento}>
-                      {obtenerUbicacion(zona)}
-                    </Text>
-                  </View>
-
-                  <Ionicons
-                    name={
-                      seleccionada
-                        ? 'checkmark-circle'
-                        : 'ellipse-outline'
-                    }
-                    size={25}
-                    color={
-                      seleccionada
-                        ? '#0D9488'
-                        : '#D0D5DD'
-                    }
-                  />
-                </Pressable>
-              );
-            })
-          )}
-{!buscando && !errorBusqueda && busqueda.trim().length >= 2 ? <PaginationControls {...resultadosPagina.props} loading={buscando} /> : null}
+          ))}
+          {!cargando && !error ? <PaginationControls {...paginacion.props} loading={false} /> : null}
         </View>
       </ScrollView>
+      {botonInferior(registro ? 'Agregar zona adicional' : 'Registrar cobertura', 'add-outline', accionInferior,
+        !servicioId || cargandoCobertura || guardando || (!registro && errorCobertura) || Boolean(registro && cargando))}
 
-      <View style={styles.pie}>
-        <Pressable
-          style={[
-            styles.botonGuardar,
-            guardando &&
-              styles.botonDeshabilitado,
-          ]}
-          onPress={guardar}
-          disabled={guardando || !!error}
-        >
-          {guardando ? (
-            <ActivityIndicator
-              size="small"
-              color="#FFFFFF"
-            />
-          ) : (
-            <Ionicons
-              name="save-outline"
-              size={21}
-              color="#FFFFFF"
-            />
-          )}
-          <Text style={styles.botonGuardarTexto}>
-            {guardando
-              ? 'Guardando...'
-              : 'Guardar zonas'}
-          </Text>
-        </Pressable>
-      </View>
+      <Modal visible={selectorVisible} animationType="slide" onRequestClose={cerrarCatalogo}>
+        <SafeAreaView style={styles.contenedor}>
+          {encabezado('Agregar zona adicional', 'Selecciona las zonas del catálogo', cerrarCatalogo)}
+          <ScrollView style={styles.scroll} contentContainerStyle={styles.contenido} keyboardShouldPersistTaps="handled">
+            {buscador(busquedaCatalogo, setBusquedaCatalogo, 'Buscar municipio, departamento o localidad')}
+            {buscando ? <ActivityIndicator color="#2563EB" /> : errorBusqueda ? <View style={styles.error}>
+              <Text style={styles.errorTexto}>{errorBusqueda}</Text>
+              <Pressable accessibilityRole="button" onPress={() => setReintentoCatalogo((valor) => valor + 1)}>
+                <Text style={styles.reintentar}>Reintentar</Text>
+              </Pressable>
+            </View> : resultados.length ? resultados.map((zona) => {
+              const id = idZona(zona);
+              const registrada = zonas.some((item) => idZona(item) === id);
+              const elegida = pendientes.some((item) => idZona(item) === id);
+              return <Pressable key={id} accessibilityRole="checkbox"
+                accessibilityState={{ checked: registrada || elegida, disabled: registrada || guardando }}
+                disabled={registrada || guardando} style={[styles.zona, (registrada || elegida) && styles.zonaSeleccionada]}
+                onPress={() => setPendientes((lista) => lista.some((item) => idZona(item) === id)
+                  ? lista.filter((item) => idZona(item) !== id) : [...lista, zona])}>
+                {contenidoZona(zona, registrada || elegida)}
+                <Ionicons name={registrada || elegida ? 'checkmark-circle' : 'ellipse-outline'} size={25}
+                  color={registrada || elegida ? '#0D9488' : '#D0D5DD'} />
+              </Pressable>;
+            }) : <Text style={styles.ayuda}>No hay zonas disponibles para esta búsqueda.</Text>}
+            {!buscando && !errorBusqueda ? <PaginationControls {...controlesCatalogo} loading={guardando} /> : null}
+          </ScrollView>
+          {botonInferior('Guardar zonas', 'save-outline', () => persistir({ agregar: pendientes }), guardando || !pendientes.length)}
+        </SafeAreaView>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -574,14 +299,10 @@ const styles = StyleSheet.create({
     color: '#667085',
   },
   espacio: { width: 44 },
-  buscadorContenedor: {
-    paddingHorizontal: 18,
-    paddingTop: 16,
-    paddingBottom: 12,
-    backgroundColor: '#FFFFFF',
-  },
+  buscadorContenedor: { marginBottom: 18 },
   buscador: {
     minHeight: 50,
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#D0D5DD',
     borderRadius: 12,
@@ -595,11 +316,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#101828',
   },
-  resumen: {
-    marginTop: 9,
-    fontSize: 12,
-    color: '#667085',
-  },
   scroll: { flex: 1 },
   contenido: {
     padding: 18,
@@ -611,15 +327,6 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
     color: '#344054',
-  },
-  centro: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  textoCarga: {
-    marginTop: 12,
-    color: '#667085',
   },
   zona: {
     minHeight: 82,

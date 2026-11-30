@@ -8,6 +8,7 @@ import CrearServicioScreen from '../screens/trabajador/CrearServicioScreen';
 import EditarServicioScreen from '../screens/trabajador/EditarServicioScreen';
 import DisponibilidadScreen from '../screens/trabajador/DisponibilidadScreen';
 import ZonaCoberturaScreen from '../screens/trabajador/ZonaCoberturaScreen';
+import EditorCoberturaScreen from '../screens/trabajador/EditorCoberturaScreen';
 import SolicitudesRecibidasScreen from '../screens/trabajador/SolicitudesRecibidasScreen';
 import DetalleSolicitudTrabajadorScreen from '../screens/trabajador/DetalleSolicitudTrabajadorScreen';
 import NotificacionesTrabajadorScreen from '../screens/trabajador/NotificacionesTrabajadorScreen';
@@ -38,6 +39,7 @@ export default createRoleTabs([
     ['EditarServicio', EditarServicioScreen],
     ['Disponibilidad', DisponibilidadScreen],
     ['ZonaCobertura', ZonaCoberturaScreen],
+    ['EditorCobertura', EditorCoberturaScreen],
   ] },
   { name: 'SolicitudesTab', label: 'Solicitudes', icon: 'document-text', screens: [
     ['SolicitudesRecibidas', SolicitudesRecibidasScreen],
@@ -51,6 +53,7 @@ export default createRoleTabs([
     ['PerfilTrabajador', PerfilTrabajadorScreen],
     ['MiPerfilProfesional', MiPerfilProfesionalScreen],
     ['EditarPerfilTrabajador', EditarPerfilTrabajadorScreen],
+    ['EditorZonaPrincipal', EditorCoberturaScreen],
     ['ChangePassword', ChangePasswordScreen],
     ['MisReportes', MisReportesScreen],
     ['DetalleReporte', DetalleReporteScreen],

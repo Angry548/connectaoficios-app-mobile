@@ -114,6 +114,9 @@ const normalizarPerfil = (perfil) => {
       perfil.ZonaPrincipalId ??
       null,
 
+    radioReferenciaKm: perfil.radioReferenciaKm ?? null,
+    localidadReferencia: perfil.localidadReferencia ?? '',
+
     departamento:
       perfil.departamento ??
       perfil.Departamento ??

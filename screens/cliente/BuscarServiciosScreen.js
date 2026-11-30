@@ -795,6 +795,8 @@ export default function BuscarServiciosScreen({
             cantidadFiltros > 0 &&
               styles.botonFiltroEncabezadoActivo,
           ]}
+          accessibilityRole="button"
+          accessibilityLabel="Filtros"
           onPress={abrirFiltros}
         >
           <Ionicons
@@ -867,130 +869,50 @@ export default function BuscarServiciosScreen({
           ) : null}
         </View>
 
-        <Pressable accessibilityRole="button" style={styles.buscarFoto}
-          onPress={() => {
-            Keyboard.dismiss();
-            setAsistenteVisible(true);
-          }}>
-          <Ionicons name="chatbubble-ellipses-outline" size={20} color="#0F766E" />
-          <Text style={styles.buscarFotoTexto}>Asistente inteligente</Text>
-        </Pressable>
-
-        <Pressable accessibilityRole="button" style={styles.buscarFoto}
-          onPress={() => {
-            Keyboard.dismiss();
-            setModalFotoVisible(true);
-          }}>
-          <Ionicons name="camera-outline" size={20} color="#0F766E" />
-          <Text style={styles.buscarFotoTexto}>Buscar con foto</Text>
-        </Pressable>
-
-        <View style={styles.filtrosCabecera}>
-          <View>
-            <Text style={styles.filtrosTitulo}>
-              Filtros
-            </Text>
-
-            <Text
-              style={styles.filtrosDescripcion}
-            >
-              Combina categoría, lugar,
-              disponibilidad y precio
-            </Text>
+        <View style={styles.tarjetaAsistente}>
+          <View style={styles.asistenteCabecera}>
+            <View style={styles.asistenteIcono}>
+              <Ionicons name="chatbubble-ellipses-outline" size={22} color="#0F766E" />
+            </View>
+            <View style={styles.asistenteInformacion}>
+              <Text style={styles.asistenteTitulo}>Asistente inteligente</Text>
+              <Text style={styles.asistenteDescripcion}>
+                Cuéntanos qué necesitas y encuentra al profesional adecuado.
+              </Text>
+            </View>
           </View>
-
-
+          <View style={styles.asistentePie}>
+            <View style={styles.asistenteMedios}>
+              <Ionicons name="camera-outline" size={15} color="#0F766E" />
+              <Text style={styles.asistenteMediosTexto}>Texto y fotos</Text>
+            </View>
+            <Pressable accessibilityRole="button"
+              style={({ pressed }) => [styles.asistenteAccion, pressed && styles.asistenteAccionPulsada]}
+              onPress={() => {
+                Keyboard.dismiss();
+                setAsistenteVisible(true);
+              }}>
+              <Text style={styles.asistenteAccionTexto}>Iniciar conversación</Text>
+              <Ionicons name="arrow-forward" size={16} color="#FFFFFF" />
+            </Pressable>
+          </View>
         </View>
 
         {!criteriosFoto && filtrosActivos.length > 0 ? (
           <View style={styles.filtrosAplicados}>
-            <View
-              style={
-                styles.filtrosAplicadosCabecera
-              }
-            >
-              <Text
-                style={
-                  styles.filtrosAplicadosTitulo
-                }
-              >
-                Filtros activos
-              </Text>
-
-              <Pressable
-                onPress={limpiarFiltros}
-              >
-                <Text
-                  style={styles.limpiarTexto}
-                >
-                  Limpiar filtros
-                </Text>
-              </Pressable>
-            </View>
-
             <View style={styles.chipsActivos}>
               {filtrosActivos.map((filtro) => (
-                <View
-                  key={filtro.id}
-                  style={styles.chipActivo}
-                >
-                  <Ionicons
-                    name={filtro.icono}
-                    size={15}
-                    color="#0D9488"
-                  />
-
-                  <Text
-                    style={styles.chipActivoTexto}
-                    numberOfLines={1}
-                  >
-                    {filtro.texto}
-                  </Text>
+                <View key={filtro.id} style={styles.chipActivo}>
+                  <Ionicons name={filtro.icono} size={15} color="#0D9488" />
+                  <Text style={styles.chipActivoTexto} numberOfLines={1}>{filtro.texto}</Text>
                 </View>
               ))}
             </View>
+            <Pressable accessibilityRole="button" onPress={limpiarFiltros} style={styles.limpiarFiltrosCompacto}>
+              <Text style={styles.limpiarTexto}>Limpiar filtros</Text>
+            </Pressable>
           </View>
-        ) : (
-          <Pressable
-            style={styles.sinFiltros}
-            onPress={abrirFiltros}
-          >
-            <View
-              style={styles.sinFiltrosIcono}
-            >
-              <Ionicons
-                name="options-outline"
-                size={21}
-                color="#2563EB"
-              />
-            </View>
-
-            <View
-              style={
-                styles.sinFiltrosInformacion
-              }
-            >
-              <Text
-                style={styles.sinFiltrosTitulo}
-              >
-                Encuentra exactamente lo que buscas
-              </Text>
-
-              <Text
-                style={styles.sinFiltrosTexto}
-              >
-                Puedes aplicar uno o varios filtros
-                al mismo tiempo.
-              </Text>
-            </View>
-
-            <Ionicons
-              name="chevron-forward"
-              size={20}
-              color="#98A2B3"
-            />
-          </Pressable>
-        )}
+        ) : null}
 
         <View style={styles.resultadosCabecera}>
           <Text style={styles.resultadosTitulo}>
@@ -2034,6 +1956,22 @@ export default function BuscarServiciosScreen({
 }
 
 const styles = StyleSheet.create({
+  tarjetaAsistente: { padding: 12, borderRadius: 14, borderWidth: 1, borderColor: '#99F6E4',
+    backgroundColor: '#F0FDFA', marginTop: 12, gap: 8 },
+  asistenteCabecera: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  asistenteIcono: { width: 40, height: 40, borderRadius: 12, backgroundColor: '#CCFBF1',
+    alignItems: 'center', justifyContent: 'center' },
+  asistenteInformacion: { flex: 1 },
+  asistenteTitulo: { fontSize: 16, fontWeight: '700', color: '#101828' },
+  asistenteDescripcion: { marginTop: 2, fontSize: 13, lineHeight: 18, color: '#475467' },
+  asistentePie: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center',
+    justifyContent: 'space-between', gap: 8 },
+  asistenteMedios: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  asistenteMediosTexto: { fontSize: 12, color: '#0F766E' },
+  asistenteAccion: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44,
+    paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, backgroundColor: '#0F766E' },
+  asistenteAccionPulsada: { backgroundColor: '#115E59' },
+  asistenteAccionTexto: { fontSize: 13, fontWeight: '700', color: '#FFFFFF' },
   buscarFoto: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8,
     backgroundColor: '#F0FDFA', borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10 },
   buscarFotoTexto: { color: '#0F766E', fontWeight: '700' },
@@ -2127,19 +2065,6 @@ const styles = StyleSheet.create({
     fontSize: 15,
     color: '#101828',
   },
-  filtrosCabecera: {
-    marginTop: 21,
-    marginBottom: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
-  },
-  filtrosTitulo: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#101828',
-  },
   filtrosDescripcion: {
     marginTop: 3,
     maxWidth: 220,
@@ -2147,38 +2072,8 @@ const styles = StyleSheet.create({
     lineHeight: 17,
     color: '#667085',
   },
-  botonAbrirFiltros: {
-    minHeight: 39,
-    paddingHorizontal: 13,
-    borderRadius: 11,
-    backgroundColor: '#EFF6FF',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  botonAbrirFiltrosTexto: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#2563EB',
-  },
-  filtrosAplicados: {
-    padding: 14,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: '#D0D5DD',
-    backgroundColor: '#FFFFFF',
-  },
-  filtrosAplicadosCabecera: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 10,
-  },
-  filtrosAplicadosTitulo: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#344054',
-  },
+  filtrosAplicados: { marginTop: 10, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
+  limpiarFiltrosCompacto: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 4 },
   limpiarTexto: {
     fontSize: 12,
     fontWeight: '700',
@@ -2205,40 +2100,8 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#0F766E',
   },
-  sinFiltros: {
-    padding: 14,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: '#EAECF0',
-    backgroundColor: '#FFFFFF',
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  sinFiltrosIcono: {
-    width: 39,
-    height: 39,
-    borderRadius: 11,
-    backgroundColor: '#EFF6FF',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  sinFiltrosInformacion: {
-    flex: 1,
-    marginHorizontal: 11,
-  },
-  sinFiltrosTitulo: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#344054',
-  },
-  sinFiltrosTexto: {
-    marginTop: 3,
-    fontSize: 11,
-    lineHeight: 16,
-    color: '#667085',
-  },
   resultadosCabecera: {
-    marginTop: 25,
+    marginTop: 16,
     marginBottom: 12,
     flexDirection: 'row',
     alignItems: 'center',

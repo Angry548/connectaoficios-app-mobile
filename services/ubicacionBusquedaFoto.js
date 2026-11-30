@@ -111,10 +111,35 @@ export async function obtenerReferenciaZona(zona, exigirLocalidad = false) {
   return { latitude, longitude };
 }
 
-export async function describirCoordenadas(punto) {
+export async function obtenerDireccionCobertura(punto) {
   const [direccion] = await conTiempo(Location.reverseGeocodeAsync(punto), 5000,
     'La consulta de localidad tardó demasiado.');
+  return direccion ?? null;
+}
+
+export async function describirCoordenadas(punto) {
+  const direccion = await obtenerDireccionCobertura(punto);
   return direccion ? describirUbicacion(direccion) : '';
+}
+
+export async function buscarReferenciasCobertura(texto) {
+  const resultados = await conTiempo(Location.geocodeAsync(texto + ', El Salvador'), 7000,
+    'El geocodificador tardó demasiado.');
+  const seleccion = new Map();
+  for (const { latitude, longitude } of resultados) {
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) continue;
+    seleccion.set(latitude.toFixed(5) + ',' + longitude.toFixed(5), { latitude, longitude });
+    if (seleccion.size === 3) break;
+  }
+  const ubicaciones = [];
+  for (const punto of seleccion.values()) {
+    const [direccion] = await conTiempo(Location.reverseGeocodeAsync(punto), 5000,
+      'No se pudo comprobar la localidad a tiempo.');
+    if (direccion?.isoCountryCode?.toUpperCase() !== 'SV' && clave(direccion?.country) !== 'el salvador') continue;
+    const localidad = describirUbicacion(direccion);
+    if (localidad) ubicaciones.push({ punto, localidad });
+  }
+  return ubicaciones;
 }
 
 export function describirUbicacion({ district, city, subregion, region }) {

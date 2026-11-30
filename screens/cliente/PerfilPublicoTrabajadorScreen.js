@@ -1,5 +1,6 @@
 import React, {
   useCallback,
+  useRef,
   useState,
 } from 'react';
 import {
@@ -45,9 +46,11 @@ export default function PerfilPublicoTrabajadorScreen({
   const [cargando, setCargando] =
     useState(true);
   const [error, setError] = useState('');
+  const solicitudPerfil = useRef(0);
 
   const cargarPerfil = useCallback(
     async () => {
+      const solicitud = ++solicitudPerfil.current;
       if (!trabajadorId) {
         setError(
           'No se recibió el identificador del trabajador.'
@@ -65,6 +68,7 @@ export default function PerfilPublicoTrabajadorScreen({
             trabajadorId
           );
 
+        if (solicitud !== solicitudPerfil.current) return;
         setPerfil(perfilObtenido);
 
         const [
@@ -84,6 +88,8 @@ export default function PerfilPublicoTrabajadorScreen({
             1
           ),
         ]);
+
+        if (solicitud !== solicitudPerfil.current) return;
 
         if (
           resultadoUsuario.status ===
@@ -121,6 +127,7 @@ export default function PerfilPublicoTrabajadorScreen({
           setTotalServicios(0);
         }
       } catch (err) {
+        if (solicitud !== solicitudPerfil.current) return;
         const mensaje =
           err?.response?.data?.message ||
           err?.response?.data?.mensaje ||
@@ -133,7 +140,7 @@ export default function PerfilPublicoTrabajadorScreen({
         setReputacion(null);
         setTotalServicios(0);
       } finally {
-        setCargando(false);
+        if (solicitud === solicitudPerfil.current) setCargando(false);
       }
     },
     [trabajadorId]
@@ -143,11 +150,13 @@ export default function PerfilPublicoTrabajadorScreen({
     useCallback(() => {
       cargarPerfil();
 
-      return undefined;
+      return () => { solicitudPerfil.current += 1; };
     }, [cargarPerfil])
   );
 
+  const tieneUbicacionGeografica = perfil?.radioReferenciaKm != null;
   const obtenerUbicacion = () => {
+    if (tieneUbicacionGeografica) return perfil.localidadReferencia || '';
     return [
       perfil?.localidad,
       perfil?.municipio,
@@ -490,20 +499,18 @@ export default function PerfilPublicoTrabajadorScreen({
               </View>
 
               <Text style={styles.zonaTitulo}>
-                {perfil?.localidad ||
-                  perfil?.municipio ||
-                  'Sin localidad'}
+                {tieneUbicacionGeografica
+                  ? perfil.localidadReferencia || 'Localidad sin identificar'
+                  : perfil?.localidad || perfil?.municipio || perfil?.departamento || 'Sin localidad'}
               </Text>
 
-              <Text style={styles.zonaTexto}>
-                {[
-                  perfil?.municipio,
-                  perfil?.departamento,
-                ]
-                  .filter(Boolean)
-                  .join(', ') ||
-                  'Ubicación no especificada'}
-              </Text>
+              {tieneUbicacionGeografica ? (
+                <Text style={styles.zonaTexto}>Radio de referencia · {perfil.radioReferenciaKm} km</Text>
+              ) : perfil?.departamento && (perfil?.localidad || perfil?.municipio) ? (
+                <Text style={styles.zonaTexto}>
+                  {[perfil.localidad ? perfil.municipio : null, perfil.departamento].filter(Boolean).join(', ')}
+                </Text>
+              ) : null}
             </View>
 
             <Pressable

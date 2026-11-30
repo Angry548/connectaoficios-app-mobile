@@ -36,58 +36,59 @@ const zonasServicio = (servicio) => Array.isArray(servicio.zonasCoberturaIds)
   ? servicio.zonasCoberturaIds.map(String) : [];
 const radio = (distancia) => RADIOS_KM.find((limite) => distancia <= limite) ?? Infinity;
 
-export async function recomendarPorProximidad(filtros, zonas, ubicacion, vigente, buscandoAlternativas) {
+export async function recomendarPorProximidad(filtros, zonas, ubicacion, vigente, alcance = 'automatico') {
   const servicios = await listarServiciosRecomendables(filtros, vigente);
-  const zonaDirecta = ubicacion.direccion && compararZonasUbicacion(ubicacion.direccion, zonas).zona;
-  const cobertura = await evaluarCobertura(servicios, ubicacion.coordenadas,
-    zonaDirecta ? [Number(zonaDirecta.id)] : [], vigente);
   if (!vigente()) return { lista: [], sinReferencia: false };
-  const directos = servicios.filter(({ id }) => cobertura.get(Number(id))?.coberturaDirecta);
-  const esDirecta = directos.length > 0;
-  if (!esDirecta && servicios.length && vigente()) buscandoAlternativas();
-  const candidatos = esDirecta ? directos : servicios.filter(({ id }) => cobertura.has(Number(id)));
+  const zonaDirecta = ubicacion.zona ?? (ubicacion.direccion && compararZonasUbicacion(ubicacion.direccion, zonas).zona);
+  const puntoCliente = ubicacion.coordenadas;
+  const cobertura = puntoCliente ? await evaluarCobertura(servicios, puntoCliente,
+    zonaDirecta ? [Number(zonaDirecta.id)] : [], vigente) : null;
+  if (!vigente()) return { lista: [], sinReferencia: false };
 
-  const ids = new Set(candidatos.filter(({ id }) => !cobertura.get(Number(id)).origenDistancia)
-    .flatMap(zonasServicio));
-  const cubiertas = zonas.filter(({ id }) => ids.has(String(id)));
+  const candidatos = servicios.flatMap((servicio) => {
+    if (cobertura) {
+      const dato = cobertura.get(Number(servicio.id));
+      return dato ? [{ ...servicio, ...dato }] : [];
+    }
+    const porZona = Boolean(zonaDirecta && zonasServicio(servicio).includes(String(zonaDirecta.id)));
+    return [{ ...servicio, coberturaDirecta: porZona, porZona }];
+  });
+  const relevantes = alcance === 'directos' ? candidatos.filter((item) => item.coberturaDirecta) : candidatos;
+  const ids = new Set(relevantes.filter((item) => !item.origenDistancia).flatMap(zonasServicio));
   const distancias = new Map();
-  for (let inicio = 0; inicio < cubiertas.length && vigente(); inicio += 2) {
-    await Promise.all(cubiertas.slice(inicio, inicio + 2).map(async (zona) => {
-      const punto = await referencia(zona);
-      if (punto && vigente()) {
-        distancias.set(String(zona.id), {
-          distanciaKm: haversine(ubicacion.coordenadas, punto),
+  if (puntoCliente) {
+    const cubiertas = zonas.filter(({ id }) => ids.has(String(id)));
+    for (let inicio = 0; inicio < cubiertas.length && vigente(); inicio += 2) {
+      await Promise.all(cubiertas.slice(inicio, inicio + 2).map(async (zona) => {
+        const punto = await referencia(zona);
+        if (punto && vigente()) distancias.set(String(zona.id), {
+          distanciaKm: haversine(puntoCliente, punto),
           zonaReferencia: zonaCoberturaService.obtenerNombreZona(zona),
           origenDistancia: 'REFERENCIA_ZONA',
         });
-      }
-    }));
+      }));
+    }
   }
   if (!vigente()) return { lista: [], sinReferencia: false };
 
   let sinReferencia = false;
-  const evaluados = candidatos.flatMap((servicio) => {
-    const dato = cobertura.get(Number(servicio.id));
-    const cercanas = zonasServicio(servicio).map((id) => distancias.get(id)).filter(Boolean);
-    const cercana = cercanas.reduce((mejor, actual) =>
-      !mejor || actual.distanciaKm < mejor.distanciaKm ? actual : mejor, null);
-    if (!esDirecta && !dato.alternativaCercana && !cercana) {
-      sinReferencia = true;
-      return [];
+  const evaluados = relevantes.flatMap((servicio) => {
+    const cercana = zonasServicio(servicio).reduce((mejor, id) => {
+      const dato = distancias.get(id);
+      return dato && (!mejor || dato.distanciaKm < mejor.distanciaKm) ? dato : mejor;
+    }, null);
+    const evaluado = { ...servicio, ...(!servicio.origenDistancia && cercana ? cercana : {}) };
+    if (!servicio.coberturaDirecta) {
+      if (!Number.isFinite(evaluado.distanciaKm)) sinReferencia = true;
+      if (alcance !== 'externos' && !servicio.alternativaCercana &&
+          radio(evaluado.distanciaKm ?? Infinity) === Infinity) return [];
     }
-    if (!esDirecta && !dato.alternativaCercana && radio(cercana.distanciaKm) === Infinity) return [];
-    return [{ ...servicio, ...dato, ...(!dato.origenDistancia && cercana ? cercana : {}) }];
+    return [evaluado];
   });
-  const comparar = (a, b) => {
-    const radioA = radio(a.distanciaKm ?? Infinity);
-    const radioB = radio(b.distanciaKm ?? Infinity);
-    if (radioA !== radioB) return radioA < radioB ? -1 : 1;
-    // Se desempata con reputación dentro del mismo kilómetro aproximado.
-    return (Math.round(a.distanciaKm ?? Infinity) - Math.round(b.distanciaKm ?? Infinity)) || 0;
-  };
-  const compararServicio = (a, b) => (a.distanciaKm ?? Infinity) - (b.distanciaKm ?? Infinity) || 0;
+  const comparar = (a, b) => Number(b.coberturaDirecta) - Number(a.coberturaDirecta)
+    || (Math.round(a.distanciaKm ?? Infinity) - Math.round(b.distanciaKm ?? Infinity)) || 0;
   return {
-    lista: await ordenarProfesionales(evaluados, filtros.economico, vigente, comparar, compararServicio),
+    lista: await ordenarProfesionales(evaluados, filtros.economico, vigente, comparar),
     sinReferencia,
   };
 }
