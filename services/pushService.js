@@ -1,11 +1,11 @@
 import Constants from 'expo-constants';
+import { isRunningInExpoGo } from 'expo';
 import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import apiJava from './apiJava';
 
 const CLAVE = 'pushDeviceId';
-// expoGoConfig can expose the embedded manifest in installed builds on SDK 58.
-export const esExpoGo = () => Constants.appOwnership === 'expo';
+export const esExpoGo = isRunningInExpoGo;
 export const disponible = () => Platform.OS !== 'web' && !esExpoGo();
 export async function registrarPush() {
   if (!disponible()) return;

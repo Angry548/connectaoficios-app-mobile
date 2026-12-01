@@ -18,17 +18,34 @@ export default function AppNavigator() {
       navigationRef.navigate('MensajesTab', { screen: 'Chat', params: { conversacionId: id }, initial: false });
     }
   }, [estaAutenticado, navigationRef]);
+
+  const abrirUltimaNotificacion = useCallback(async () => {
+    if (!estaAutenticado || !disponible() || !navigationRef.isReady()) return;
+    const Notifications = require('expo-notifications');
+    abrirPush(await Notifications.getLastNotificationResponseAsync());
+  }, [abrirPush, estaAutenticado, navigationRef]);
+
   useEffect(() => {
     if (!estaAutenticado || !disponible()) return undefined;
-    const Notifications = require('expo-notifications');
-    Notifications.setNotificationHandler({ handleNotification: async () => ({ shouldShowBanner: false, shouldShowList: false, shouldPlaySound: false, shouldSetBadge: false }) });
-    void registrarPush().catch(() => {});
-    if (navigationRef.isReady()) Notifications.getLastNotificationResponseAsync().then(abrirPush).catch(() => {});
-    const recibida = Notifications.addNotificationReceivedListener(() => { void refrescarNoLeidos(); });
-    const pulsada = Notifications.addNotificationResponseReceivedListener(abrirPush);
-    const token = Notifications.addPushTokenListener(() => { void registrarPush().catch(() => {}); });
-    return () => { recibida.remove(); pulsada.remove(); token.remove(); };
-  }, [estaAutenticado, usuario?.id, abrirPush, refrescarNoLeidos]);
+    const suscripciones = [];
+    const limpiar = () => suscripciones.forEach(suscripcion => suscripcion.remove());
+
+    try {
+      const Notifications = require('expo-notifications');
+      Notifications.setNotificationHandler({ handleNotification: async () => ({ shouldShowBanner: false, shouldShowList: false, shouldPlaySound: false, shouldSetBadge: false }) });
+      suscripciones.push(Notifications.addNotificationReceivedListener(() => { void refrescarNoLeidos(); }));
+      suscripciones.push(Notifications.addNotificationResponseReceivedListener(abrirPush));
+      suscripciones.push(Notifications.addPushTokenListener(() => { void registrarPush().catch(() => {}); }));
+      void registrarPush().catch(() => {});
+      void abrirUltimaNotificacion().catch(() => {});
+    } catch {
+      limpiar();
+      console.warn('No se pudieron inicializar las notificaciones push.');
+      return undefined;
+    }
+
+    return limpiar;
+  }, [estaAutenticado, usuario?.id, abrirPush, abrirUltimaNotificacion, refrescarNoLeidos]);
 
   if (verificandoSesion) {
     return (
@@ -46,7 +63,7 @@ export default function AppNavigator() {
   }
 
   return (
-    <NavigationContainer ref={navigationRef} onReady={() => { if (estaAutenticado && disponible()) { const Notifications = require('expo-notifications'); Notifications.getLastNotificationResponseAsync().then(abrirPush).catch(() => {}); } }}>
+    <NavigationContainer ref={navigationRef} onReady={() => { void abrirUltimaNotificacion().catch(() => {}); }}>
       {estaAutenticado ? <MainNavigator /> : <AuthNavigator />}
     </NavigationContainer>
   );
