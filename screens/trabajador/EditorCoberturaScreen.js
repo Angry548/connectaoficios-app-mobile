@@ -13,7 +13,8 @@ import MapaCobertura from '../../components/profile/MapaCobertura';
 import ProfileHeader from '../../components/profile/ProfileHeader';
 import { guardarCoberturaServicio, guardarUbicacionBase, leerCoberturaServicio, leerUbicacionBase, puntoDeCobertura } from '../../services/coberturaTrabajador';
 import {
-  buscarReferenciasCobertura, describirCoordenadas, describirUbicacion, obtenerReferenciaZona, obtenerUbicacionBusqueda,
+  buscarReferenciasCobertura, describirCoordenadas, describirUbicacion, obtenerDireccionCobertura,
+  obtenerReferenciaZona, obtenerUbicacionBusqueda,
 } from '../../services/ubicacionBusquedaFoto';
 import { zonaCoberturaService } from '../../services/zonaCoberturaService';
 
@@ -45,12 +46,15 @@ function EditorCobertura({ navigation, route, selectorCliente, enfocado }) {
   const { servicioId, borradorPerfil, ubicacionInicial } = route?.params ?? {};
   const esPerfil = route?.name === 'EditorZonaPrincipal';
   const esCliente = Boolean(selectorCliente);
+  const esZonaBusqueda = selectorCliente?.modo === 'zonaBusqueda';
+  const esLugarServicio = selectorCliente?.modo === 'lugarServicio';
   const ubicacionCliente = selectorCliente?.inicial;
   const usuarioId = useAuth().usuario?.id;
   const bloqueo = useRef(false);
   const saliendo = useRef(false);
+  const confirmacionVigente = useRef(true);
   const [punto, setPunto] = useState(ubicacionCliente?.coordenadas ?? null);
-  const [radio, setRadio] = useState(10);
+  const [radio, setRadio] = useState(esZonaBusqueda ? ubicacionCliente?.radioKm ?? 10 : 10);
   const [localidad, setLocalidad] = useState(ubicacionCliente?.localidad ?? '');
   const [zonaCatalogo, setZonaCatalogo] = useState(ubicacionCliente?.zona ?? null);
   const [usarOrigenGps, setUsarOrigenGps] = useState(ubicacionCliente?.origen === 'gps');
@@ -64,9 +68,16 @@ function EditorCobertura({ navigation, route, selectorCliente, enfocado }) {
   const [mensaje, setMensaje] = useState('');
   const [guardada, setGuardada] = useState(null);
   const [editando, setEditando] = useState(false);
-  const titulo = esCliente ? 'Elegir ubicación' : esPerfil ? (editando ? 'Editar zona principal' : 'Agregar zona principal')
+  const titulo = esLugarServicio ? 'Lugar del servicio' : esZonaBusqueda ? 'Zona de búsqueda' : esCliente ? 'Elegir ubicación'
+    : esPerfil ? (editando ? 'Editar zona principal' : 'Agregar zona principal')
     : (editando ? 'Editar cobertura' : 'Agregar cobertura');
   const bloqueado = Boolean(ocupado);
+
+  useEffect(() => {
+    if (!esLugarServicio) return undefined;
+    confirmacionVigente.current = true;
+    return () => { confirmacionVigente.current = false; };
+  }, [esLugarServicio]);
 
   useEffect(() => {
     if (esCliente) return undefined;
@@ -182,14 +193,14 @@ function EditorCobertura({ navigation, route, selectorCliente, enfocado }) {
     }
     ejecutar('Verificando localidad…', 'No se pudo comprobar la localidad. Puedes elegir el punto en el mapa.', async () => {
       if (!(await permisoParaBuscar())) {
-        if (esCliente) { elegir(null, item.etiqueta, false, item.zona); setResultados(null); return; }
+        if (esCliente && !esZonaBusqueda) { elegir(null, item.etiqueta, false, item.zona); setResultados(null); return; }
         setMensaje('Habilita el permiso de ubicación para geocodificar la localidad.');
         return;
       }
       const referencia = esCliente
         ? await obtenerReferenciaZona(item.zona, true).catch(() => null) : await obtenerReferenciaZona(item.zona, true);
       if (!referencia) {
-        if (esCliente) { elegir(null, item.etiqueta, false, item.zona); setResultados(null); return; }
+        if (esCliente && !esZonaBusqueda) { elegir(null, item.etiqueta, false, item.zona); setResultados(null); return; }
         setMensaje('No se encontró un punto verificable. Puedes elegir el centro en el mapa o usar GPS.');
         return;
       }
@@ -204,6 +215,20 @@ function EditorCobertura({ navigation, route, selectorCliente, enfocado }) {
     ejecutar('Obteniendo GPS…', 'No se pudo obtener la ubicación.', async () => {
       const gps = await obtenerUbicacionBusqueda(() => true, true);
       elegir(gps.coordenadas, gps.direccion ? describirUbicacion(gps.direccion) : '', true, null, true);
+    });
+  };
+
+  const confirmarLugarServicio = () => {
+    ejecutar('Consultando dirección…', 'No se pudo confirmar la ubicación.', async () => {
+      const geocodificada = await obtenerDireccionCobertura(punto).catch(() => null);
+      if (!confirmacionVigente.current) return;
+      const calle = geocodificada?.street?.trim();
+      const via = calle ? [calle, geocodificada.streetNumber?.trim()].filter(Boolean).join(' ') : '';
+      const zona = (geocodificada && describirUbicacion(geocodificada)) || localidad;
+      const partes = [via, zona].filter(Boolean);
+      const direccion = [...new Set(partes)].join(', ');
+      selectorCliente.confirmar({ coordenadas: punto, localidad: zona, direccion,
+        origen: usarOrigenGps ? 'gps' : 'manual' });
     });
   };
 
@@ -236,7 +261,7 @@ function EditorCobertura({ navigation, route, selectorCliente, enfocado }) {
       style={[styles.boton, inactivo && styles.inactivo]}><Text style={styles.botonTexto}>{etiqueta}</Text></Pressable>
   );
 
-  return <SafeAreaView style={styles.pantalla} edges={['top']}>
+  return <SafeAreaView style={styles.pantalla} edges={esLugarServicio ? ['top', 'bottom'] : ['top']}>
     {!esCliente ? <GuardiaSalidaEditor activa={!guardada && (cambios || ocupado === 'Guardando…')}
       alIntentarSalir={confirmarSalida} /> : null}
     <ProfileHeader titulo={titulo} editor disabled={ocupado === 'Guardando…'}
@@ -248,14 +273,15 @@ function EditorCobertura({ navigation, route, selectorCliente, enfocado }) {
       </>}
     </View> : <KeyboardAvoidingView style={styles.cuerpo} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <View style={styles.areaMapa}>
-        <MapaCobertura style={styles.mapa} punto={punto} radio={radio} ajuste={ajuste} soloPunto={esCliente} onInteractuar={sinScrollPadre}
+        <MapaCobertura style={styles.mapa} punto={punto} radio={radio} ajuste={ajuste}
+          soloPunto={esCliente && !esZonaBusqueda} onInteractuar={sinScrollPadre}
           onCentro={(centro) => {
             if (!bloqueado) {
               setResultados(null);
               elegir(centro, '', false);
             }
           }} />
-        <View pointerEvents="box-none" style={styles.superposicion}>
+        {!esLugarServicio ? <View pointerEvents="box-none" style={styles.superposicion}>
           <View style={styles.buscador}>
             <TextInput style={styles.entradaBusqueda} value={texto} onChangeText={(valor) => {
               setTexto(valor);
@@ -280,24 +306,27 @@ function EditorCobertura({ navigation, route, selectorCliente, enfocado }) {
               </Pressable>
             </ScrollView>
           </View> : null}
-        </View>
+        </View> : null}
         <Pressable style={styles.gps} accessibilityLabel="Usar mi ubicación GPS" accessibilityRole="button"
           onPress={usarGps} disabled={bloqueado}><Ionicons name="locate-outline" size={25} color="#1D4ED8" /></Pressable>
       </View>
       <ScrollView style={styles.panelDesplazable} contentContainerStyle={styles.panel} keyboardShouldPersistTaps="handled">
         <Text style={styles.localidad}>{localidad || (punto ? 'Punto seleccionado · localidad sin identificar' : 'Selecciona un punto en el mapa')}</Text>
-        {!esCliente ? <>
-          <Text style={styles.texto}>Radio en línea recta · {radio} km</Text>
-          <Slider accessibilityLabel="Radio de cobertura" minimumValue={5} maximumValue={50} step={1}
+        {!esCliente || esZonaBusqueda ? <>
+          <Text style={styles.texto}>{esZonaBusqueda ? 'Radio de búsqueda' : 'Radio en línea recta'} · {radio} km</Text>
+          <Slider accessibilityLabel={esZonaBusqueda ? 'Radio de búsqueda' : 'Radio de cobertura'}
+            minimumValue={5} maximumValue={50} step={esZonaBusqueda ? 5 : 1}
             value={radio} minimumTrackTintColor="#2563EB" disabled={!punto || bloqueado}
             onValueChange={(valor) => { setRadio(valor); setCambios(true); }}
             onSlidingComplete={(valor) => { setRadio(valor); setAjuste((actual) => actual + 1); }} />
         </> : null}
         {ocupado ? <Text accessibilityRole="alert" style={styles.texto}>{ocupado}</Text> : null}
         {mensaje ? <Text accessibilityRole="alert" style={styles.texto}>{mensaje}</Text> : null}
-        {esCliente ? boton('Confirmar ubicación', () => selectorCliente.confirmar({
+        {esLugarServicio ? boton('Confirmar ubicación', confirmarLugarServicio, !punto || bloqueado)
+          : esCliente ? boton(esZonaBusqueda ? 'Confirmar zona de búsqueda' : 'Confirmar ubicación', () => selectorCliente.confirmar({
           coordenadas: punto, localidad, zona: zonaCatalogo, origen: usarOrigenGps ? 'gps' : 'manual',
-        }), (!punto && !zonaCatalogo) || bloqueado)
+          ...(esZonaBusqueda ? { radioKm: radio } : {}),
+        }), (!punto && (esZonaBusqueda || !zonaCatalogo)) || bloqueado)
           : boton('Guardar', guardar, !punto || bloqueado || Boolean(guardada))}
       </ScrollView>
     </KeyboardAvoidingView>}

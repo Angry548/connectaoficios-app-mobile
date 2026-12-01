@@ -2,8 +2,13 @@ import { listadosPaginados } from '../../services/listadosPaginados';
 import PaginationControls from '../../components/PaginationControls';
 import BuscarConFotoModal from '../../components/BuscarConFotoModal';
 import AsistenteFotoModal from '../../components/AsistenteFotoModal';
-import { usePagination, useLocalPagination } from '../../hooks/usePagination';
+import MapaTerritorial from '../../components/territorio/MapaTerritorial';
+import TarjetaMarcador from '../../components/territorio/TarjetaMarcador';
+import { useMarcadoresServicios } from '../../hooks/useMarcadoresServicios';
+import EditorCoberturaScreen from '../trabajador/EditorCoberturaScreen';
+import { usePagination } from '../../hooks/usePagination';
 import { mensajeError } from '../../services/mensajesError';
+import departamentosGeo from '../../assets/territorios/departamentos.geo.json';
 import React, {
   useCallback,
   useEffect,
@@ -21,6 +26,7 @@ import {
   RefreshControl,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
@@ -64,6 +70,76 @@ const DIAS_SEMANA = [
   },
 ];
 
+const CALIFICACIONES = [
+  { valor: null, etiqueta: 'Todas las calificaciones' },
+  { valor: 3, etiqueta: '3 estrellas o más' },
+  { valor: 4, etiqueta: '4 estrellas o más' },
+  { valor: 4.5, etiqueta: '4.5 estrellas o más' },
+];
+const tienePuntoBusqueda = (ubicacion) => {
+  const punto = ubicacion?.coordenadas;
+  return Number.isFinite(punto?.latitude) && Math.abs(punto.latitude) <= 90 &&
+    Number.isFinite(punto?.longitude) && Math.abs(punto.longitude) <= 180;
+};
+
+const textoBandaDistancia = (km) => km === 5 ? 'Hasta 5 km' : `Entre ${km - 5} y ${km} km`;
+
+function SelectorFiltro({ icono, titulo, opciones, valor, seleccionar }) {
+  return (
+    <>
+      <View style={styles.seccionFiltroCabecera}>
+        <View style={styles.seccionFiltroIcono}>
+          <Ionicons name={icono} size={18} color="#2563EB" />
+        </View>
+        <Text style={styles.seccionFiltroTitulo}>{titulo}</Text>
+      </View>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false}
+        keyboardShouldPersistTaps="always" contentContainerStyle={styles.opcionesHorizontales}>
+        {opciones.map((opcion) => {
+          const activo = valor === opcion.valor;
+          return (
+            <Pressable key={opcion.valor ?? opcion.etiqueta} accessibilityRole="button" accessibilityState={{ selected: activo }}
+              style={[styles.opcionFiltro, activo && styles.opcionFiltroSeleccionada]}
+              onPress={() => seleccionar(opcion.valor)}>
+              <Text style={[styles.opcionFiltroTexto, activo && styles.opcionFiltroTextoSeleccionado]}>
+                {opcion.etiqueta}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+    </>
+  );
+}
+
+const VISTAS_EXPLORACION = [
+  { id: 'lista', nombre: 'Lista', icono: 'list-outline' },
+  { id: 'mapa', nombre: 'Mapa', icono: 'map-outline' },
+];
+const VISTAS_MAPA = [
+  { id: 'territorio', nombre: 'Territorio', icono: 'earth-outline' },
+  { id: 'marcadores', nombre: 'Marcadores', icono: 'location-outline' },
+  { id: 'calor', nombre: 'Calor', icono: 'flame-outline' },
+];
+
+function SelectorVista({ opciones, vista, seleccionar }) {
+  return (
+    <View style={styles.selectorVista}>
+      {opciones.map(({ id, nombre, icono }) => {
+        const seleccionado = vista === id;
+        return (
+          <Pressable key={id} accessibilityRole="tab" accessibilityState={{ selected: seleccionado }}
+            style={[styles.opcionVista, seleccionado && styles.opcionVistaActiva]}
+            onPress={() => { if (!seleccionado) seleccionar(id); }}>
+            <Ionicons name={icono} size={17} color={seleccionado ? '#0F766E' : '#475467'} />
+            <Text style={[styles.textoVista, seleccionado && styles.textoVistaActivo]}>{nombre}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
 const convertirNumero = (valor) => {
   if (
     valor === null ||
@@ -92,8 +168,15 @@ export default function BuscarServiciosScreen({
   const [texto, setTexto] = useState('');
 
   const [categoriaId, setCategoriaId] = useState(null);
-  const [zonaSeleccionada, setZonaSeleccionada] =
-    useState(null);
+  const [departamento, setDepartamento] = useState(null);
+  const [distrito, setDistrito] = useState(null);
+  const [vistaExploracion, setVistaExploracion] = useState(null);
+  const [vistaMapa, setVistaMapa] = useState('territorio');
+  const [marcadorSeleccionado, setMarcadorSeleccionado] = useState(null);
+  const [interactuandoMapa, setInteractuandoMapa] = useState(false);
+  const [calificacionMinima, setCalificacionMinima] = useState(null);
+  const [ubicacionBusqueda, setUbicacionBusqueda] = useState(null);
+  const [distanciaMaximaKm, setDistanciaMaximaKm] = useState(null);
   const [diaSemana, setDiaSemana] = useState(null);
   const [tarifaMinima, setTarifaMinima] = useState(null);
   const [tarifaMaxima, setTarifaMaxima] = useState(null);
@@ -106,14 +189,11 @@ export default function BuscarServiciosScreen({
     setCategoriaTemporalId,
   ] = useState(null);
 
-  const [
-    zonaTemporalSeleccionada,
-    setZonaTemporalSeleccionada,
-  ] = useState(null);
-
-  const [textoZonaTemporal, setTextoZonaTemporal] =
-    useState('');
-
+  const [quitarTerritorioTemporal, setQuitarTerritorioTemporal] = useState(false);
+  const [calificacionTemporal, setCalificacionTemporal] = useState(null);
+  const [ubicacionTemporal, setUbicacionTemporal] = useState(null);
+  const [filtrarDistanciaTemporal, setFiltrarDistanciaTemporal] = useState(false);
+  const [selectorUbicacionVisible, setSelectorUbicacionVisible] = useState(false);
   const [diaTemporal, setDiaTemporal] = useState(null);
 
   const [
@@ -126,16 +206,6 @@ export default function BuscarServiciosScreen({
     setTarifaMaximaTemporal,
   ] = useState('');
 
-  const [
-    sugerenciasZona,
-    setSugerenciasZona,
-  ] = useState([]);
-
-  const [
-    buscandoZonas,
-    setBuscandoZonas,
-  ] = useState(false);
-
   const [errorFiltros, setErrorFiltros] = useState('');
 
   const [cargando, setCargando] = useState(true);
@@ -147,9 +217,33 @@ export default function BuscarServiciosScreen({
   const [criteriosFoto, setCriteriosFoto] = useState(null);
   const recomendaciones = useRef(null);
 
+  const latitudBusqueda = distanciaMaximaKm === null ? null : ubicacionBusqueda?.coordenadas?.latitude;
+  const longitudBusqueda = distanciaMaximaKm === null ? null : ubicacionBusqueda?.coordenadas?.longitude;
+  const mapaActivo = vistaExploracion === 'mapa';
+  const resultadosMapaActivos = mapaActivo && vistaMapa !== 'territorio';
+  const filtrosSinAlcanceMapa = useMemo(() => ({
+    texto: texto.trim() || null, categoriaId,
+    calificacionMinima, latitud: latitudBusqueda, longitud: longitudBusqueda, distanciaMaximaKm,
+    diaSemana, estado: 'ACTIVO', tarifaMinima, tarifaMaxima,
+  }), [texto, categoriaId, calificacionMinima, latitudBusqueda,
+    longitudBusqueda, distanciaMaximaKm, diaSemana, tarifaMinima, tarifaMaxima]);
+  const filtrosServicios = useMemo(() => departamento || distrito
+    ? { ...filtrosSinAlcanceMapa, departamento, distrito } : filtrosSinAlcanceMapa,
+  [filtrosSinAlcanceMapa, departamento, distrito]);
+  // Territorio compara todos los códigos con los mismos filtros, incluso al enfocar un distrito.
+  const filtrosSegunVista = resultadosMapaActivos ? filtrosServicios : filtrosSinAlcanceMapa;
+  const filtrosMapa = useMemo(() => criteriosFoto ? {
+    categoriaId: criteriosFoto.categoria.id, zonaId: criteriosFoto.zona?.id, diaSemana: criteriosFoto.diaSemana,
+    tarifaMaxima: criteriosFoto.tarifaMaxima, estado: 'ACTIVO',
+  } : filtrosSegunVista, [criteriosFoto, filtrosSegunVista]);
+  const consultaMapa = useMarcadoresServicios(mapaActivo, filtrosMapa);
+  const marcadores = useMemo(() => consultaMapa.grupos.map(({ codigo, punto, localidad, profesionales }) =>
+    ({ codigo, punto, localidad, cantidad: profesionales.length })), [consultaMapa.grupos]);
+  const grupoMarcador = consultaMapa.grupos.find(({ codigo }) => codigo === marcadorSeleccionado);
   const paginacion = usePagination(JSON.stringify(criteriosFoto
     ? ['foto', criteriosFoto.categoria.id, criteriosFoto.zona.id, criteriosFoto.diaSemana]
-    : [texto, categoriaId, zonaSeleccionada?.id, diaSemana, tarifaMinima, tarifaMaxima]));
+    : [texto, categoriaId, departamento, distrito, calificacionMinima,
+      latitudBusqueda, longitudBusqueda, distanciaMaximaKm, diaSemana, tarifaMinima, tarifaMaxima]));
   const obtenerContenidoPagina = (data) => {
     if (Array.isArray(data)) return data;
     if (Array.isArray(data?.contenido)) {
@@ -167,7 +261,21 @@ export default function BuscarServiciosScreen({
 
   const obtenerMensajeError = (error, fallback = "No se pudieron cargar los servicios.") => mensajeError(error, fallback);
 
-  const zonasPagina = usePagination(textoZonaTemporal.trim());
+  const departamentoAplicado = departamentosGeo.features.find(({ properties }) => properties.codigo === departamento)?.properties;
+  const distritoAplicado = distrito
+    ? require('../../assets/territorios/distritos.geo.json').features.find(({ properties }) => properties.codigo === distrito)?.properties
+    : null;
+  const nombreDepartamento = departamentoAplicado?.nombre ?? departamento;
+  const nombreTerritorio = distrito
+    ? [distritoAplicado?.nombre ?? distrito, nombreDepartamento].filter(Boolean).join(' · ')
+    : nombreDepartamento;
+  const reemplazaTerritorio = Boolean(nombreTerritorio && filtrarDistanciaTemporal &&
+    tienePuntoBusqueda(ubicacionTemporal) && (
+      ubicacionTemporal.radioKm !== distanciaMaximaKm ||
+      ubicacionTemporal.coordenadas.latitude !== latitudBusqueda ||
+      ubicacionTemporal.coordenadas.longitude !== longitudBusqueda
+    ));
+
   const categoriasPagina = usePagination();
   const cargarCategorias = useCallback(async () => {
     const solicitud = categoriasPagina.iniciarSolicitud();
@@ -268,13 +376,7 @@ export default function BuscarServiciosScreen({
         };
       } else {
         data = await servicioService.listar({
-          texto: texto.trim() || null,
-          categoriaId,
-          zonaId: zonaSeleccionada?.id ?? null,
-          diaSemana,
-          estado: 'ACTIVO',
-          tarifaMinima,
-          tarifaMaxima,
+          ...filtrosServicios,
           page: paginacion.pagina,
           size: 10,
         });
@@ -295,13 +397,14 @@ export default function BuscarServiciosScreen({
         setActualizando(false);
       }
     }
-  }, [paginacion.pagina, texto, categoriaId, zonaSeleccionada, diaSemana, tarifaMinima, tarifaMaxima, cargarTrabajadores, criteriosFoto]);
+  }, [paginacion.pagina, filtrosServicios, cargarTrabajadores, criteriosFoto]);
 
   useEffect(() => {
     cargarCategorias();
   }, [cargarCategorias]);
 
   useEffect(() => {
+    if (resultadosMapaActivos) return undefined;
     const temporizador = setTimeout(() => {
       cargarServicios();
     }, 350);
@@ -309,65 +412,7 @@ export default function BuscarServiciosScreen({
     return () => {
       clearTimeout(temporizador);
     };
-  }, [cargarServicios]);
-
-  useEffect(() => {
-    if (!modalFiltrosVisible) {
-      setSugerenciasZona([]);
-      setBuscandoZonas(false);
-      return;
-    }
-
-    if (zonaTemporalSeleccionada) {
-      setSugerenciasZona([]);
-      setBuscandoZonas(false);
-      return;
-    }
-
-    const textoLimpio =
-      textoZonaTemporal.trim();
-
-    if (textoLimpio.length < 2) {
-      setSugerenciasZona([]);
-      setBuscandoZonas(false);
-      return;
-    }
-
-    let activo = true;
-
-    const temporizador = setTimeout(
-      async () => {
-        setBuscandoZonas(true);
-
-        try {
-          const zonas =
-            await listadosPaginados.zonas(zonasPagina.pagina, textoLimpio);
-
-          if (activo) {
-            setSugerenciasZona(zonasPagina.registrar(zonas));
-          }
-        } catch {
-          if (activo) {
-            setSugerenciasZona([]);
-          }
-        } finally {
-          if (activo) {
-            setBuscandoZonas(false);
-          }
-        }
-      },
-      350
-    );
-
-    return () => {
-      activo = false;
-      clearTimeout(temporizador);
-    };
-  }, [zonasPagina.pagina,
-    textoZonaTemporal,
-    zonaTemporalSeleccionada,
-    modalFiltrosVisible,
-  ]);
+  }, [cargarServicios, resultadosMapaActivos]);
 
   const actualizar = async () => {
     recomendaciones.current = null;
@@ -377,18 +422,10 @@ export default function BuscarServiciosScreen({
 
   const abrirFiltros = () => {
     setCategoriaTemporalId(categoriaId);
-    setZonaTemporalSeleccionada(
-      zonaSeleccionada
-    );
-
-    setTextoZonaTemporal(
-      zonaSeleccionada
-        ? zonaCoberturaService.obtenerNombreZona(
-            zonaSeleccionada
-          )
-        : ''
-    );
-
+    setQuitarTerritorioTemporal(false);
+    setCalificacionTemporal(calificacionMinima);
+    setUbicacionTemporal(ubicacionBusqueda);
+    setFiltrarDistanciaTemporal(distanciaMaximaKm !== null);
     setDiaTemporal(diaSemana);
 
     setTarifaMinimaTemporal(
@@ -405,54 +442,41 @@ export default function BuscarServiciosScreen({
         : ''
     );
 
-    setSugerenciasZona([]);
     setErrorFiltros('');
     setModalFiltrosVisible(true);
   };
 
   const cerrarFiltros = () => {
     Keyboard.dismiss();
+    setSelectorUbicacionVisible(false);
+    setUbicacionTemporal(null);
     setModalFiltrosVisible(false);
-    setSugerenciasZona([]);
-    setBuscandoZonas(false);
     setErrorFiltros('');
   };
 
-  const cambiarTextoZonaTemporal = (valor) => {
-    setTextoZonaTemporal(valor);
+  const cerrarSelectorUbicacion = () => setSelectorUbicacionVisible(false);
 
-    if (zonaTemporalSeleccionada) {
-      setZonaTemporalSeleccionada(null);
-    }
+  const confirmarZonaBusqueda = (ubicacion) => {
+    setUbicacionTemporal(ubicacion);
+    setErrorFiltros('');
+    cerrarSelectorUbicacion();
   };
 
-  const seleccionarZonaTemporal = (zona) => {
-    setZonaTemporalSeleccionada(zona);
-
-    setTextoZonaTemporal(
-      zonaCoberturaService.obtenerNombreZona(
-        zona
-      )
-    );
-
-    setSugerenciasZona([]);
-    Keyboard.dismiss();
-  };
-
-  const limpiarZonaTemporal = () => {
-    setZonaTemporalSeleccionada(null);
-    setTextoZonaTemporal('');
-    setSugerenciasZona([]);
+  const seleccionarTerritorioMapa = (codigoDepartamento, codigoDistrito) => {
+    setCriteriosFoto(null);
+    setDepartamento(codigoDepartamento);
+    setDistrito(codigoDistrito);
   };
 
   const limpiarFiltrosTemporales = () => {
     setCategoriaTemporalId(null);
-    setZonaTemporalSeleccionada(null);
-    setTextoZonaTemporal('');
+    setQuitarTerritorioTemporal(true);
+    setCalificacionTemporal(null);
+    setUbicacionTemporal(null);
+    setFiltrarDistanciaTemporal(false);
     setDiaTemporal(null);
     setTarifaMinimaTemporal('');
     setTarifaMaximaTemporal('');
-    setSugerenciasZona([]);
     setErrorFiltros('');
   };
 
@@ -516,34 +540,33 @@ export default function BuscarServiciosScreen({
       return;
     }
 
-    if (
-      textoZonaTemporal.trim() &&
-      !zonaTemporalSeleccionada
-    ) {
-      setErrorFiltros(
-        'Selecciona una ubicación de las sugerencias.'
-      );
+    if (filtrarDistanciaTemporal && !tienePuntoBusqueda(ubicacionTemporal)) {
+      setErrorFiltros('Para filtrar por distancia, confirma un punto en el mapa o utiliza el GPS.');
       return;
     }
 
-    setCriteriosFoto(null);
+    if (quitarTerritorioTemporal || reemplazaTerritorio) seleccionarTerritorioMapa(null, null);
+    else setCriteriosFoto(null);
     setCategoriaId(categoriaTemporalId);
-    setZonaSeleccionada(
-      zonaTemporalSeleccionada
-    );
+    setCalificacionMinima(calificacionTemporal);
+    setUbicacionBusqueda(ubicacionTemporal);
+    setDistanciaMaximaKm(filtrarDistanciaTemporal ? ubicacionTemporal.radioKm : null);
     setDiaSemana(diaTemporal);
     setTarifaMinima(minimo);
     setTarifaMaxima(maximo);
 
     Keyboard.dismiss();
     setModalFiltrosVisible(false);
-    setSugerenciasZona([]);
     setErrorFiltros('');
   };
 
   const limpiarFiltros = () => {
     setCategoriaId(null);
-    setZonaSeleccionada(null);
+    setDepartamento(null);
+    setDistrito(null);
+    setCalificacionMinima(null);
+    setUbicacionBusqueda(null);
+    setDistanciaMaximaKm(null);
     setDiaSemana(null);
     setTarifaMinima(null);
     setTarifaMaxima(null);
@@ -612,9 +635,9 @@ export default function BuscarServiciosScreen({
       cantidad += 1;
     }
 
-    if (zonaSeleccionada !== null) {
-      cantidad += 1;
-    }
+    if (nombreTerritorio) cantidad += 1;
+    if (calificacionMinima !== null) cantidad += 1;
+    if (distanciaMaximaKm !== null) cantidad += 1;
 
     if (diaSemana !== null) {
       cantidad += 1;
@@ -630,7 +653,9 @@ export default function BuscarServiciosScreen({
     return cantidad;
   }, [
     categoriaId,
-    zonaSeleccionada,
+    nombreTerritorio,
+    calificacionMinima,
+    distanciaMaximaKm,
     diaSemana,
     tarifaMinima,
     tarifaMaxima,
@@ -660,15 +685,13 @@ export default function BuscarServiciosScreen({
       });
     }
 
-    if (zonaSeleccionada) {
-      filtros.push({
-        id: 'zona',
-        icono: 'location-outline',
-        texto:
-          zonaCoberturaService.obtenerNombreZona(
-            zonaSeleccionada
-          ),
-      });
+    if (calificacionMinima !== null) {
+      filtros.push({ id: 'calificacion', icono: 'star-outline',
+        texto: CALIFICACIONES.find(({ valor }) => valor === calificacionMinima).etiqueta });
+    }
+
+    if (distanciaMaximaKm !== null) {
+      filtros.push({ id: 'distancia', icono: 'navigate-outline', texto: `Hasta ${distanciaMaximaKm} km` });
     }
 
     if (diaSemana) {
@@ -720,7 +743,8 @@ export default function BuscarServiciosScreen({
     return filtros;
   }, [
     categoriaId,
-    zonaSeleccionada,
+    calificacionMinima,
+    distanciaMaximaKm,
     diaSemana,
     tarifaMinima,
     tarifaMaxima,
@@ -728,17 +752,24 @@ export default function BuscarServiciosScreen({
   ]);
 
   const obtenerTextoSinResultados = () => {
+    if (distritoAplicado && cantidadFiltros === 1 && !texto.trim()) {
+      return `No encontramos servicios para el distrito de ${distritoAplicado.nombre}.`;
+    }
+
     if (cantidadFiltros > 1) {
       return 'No encontramos servicios que cumplan simultáneamente con los filtros seleccionados.';
     }
 
-    if (zonaSeleccionada) {
-      const nombreZona =
-        zonaCoberturaService.obtenerNombreZona(
-          zonaSeleccionada
-        );
+    if (departamentoAplicado) {
+      return `No encontramos servicios para ${departamentoAplicado.nombre}.`;
+    }
 
-      return `No encontramos servicios disponibles con cobertura en ${nombreZona}.`;
+    if (calificacionMinima !== null) {
+      return 'No encontramos servicios de trabajadores con esa calificación mínima.';
+    }
+
+    if (distanciaMaximaKm !== null) {
+      return `No encontramos servicios con un centro de cobertura a ${distanciaMaximaKm} km o menos.`;
     }
 
     if (diaSemana) {
@@ -823,14 +854,18 @@ export default function BuscarServiciosScreen({
 
       <ScrollView
         style={styles.scroll}
+        scrollEnabled={!mapaActivo || !interactuandoMapa}
         contentContainerStyle={styles.contenido}
         keyboardShouldPersistTaps="always"
         keyboardDismissMode="none"
         showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
-            refreshing={actualizando}
-            onRefresh={actualizar}
+            refreshing={resultadosMapaActivos ? consultaMapa.cargando && consultaMapa.totalServicios !== undefined : actualizando}
+            onRefresh={resultadosMapaActivos ? consultaMapa.reintentar : () => {
+              if (mapaActivo) consultaMapa.reintentar();
+              actualizar();
+            }}
           />
         }
       >
@@ -898,9 +933,17 @@ export default function BuscarServiciosScreen({
           </View>
         </View>
 
-        {!criteriosFoto && filtrosActivos.length > 0 ? (
+        {!criteriosFoto && (nombreTerritorio || filtrosActivos.length > 0) ? (
           <View style={styles.filtrosAplicados}>
             <View style={styles.chipsActivos}>
+              {nombreTerritorio ? (
+                <Pressable accessibilityRole="button" accessibilityLabel={"Quitar filtro territorial de " + nombreTerritorio}
+                  onPress={() => seleccionarTerritorioMapa(null, null)} style={styles.chipActivo} hitSlop={6}>
+                  <Ionicons name="map-outline" size={15} color="#0D9488" />
+                  <Text style={styles.chipActivoTexto} numberOfLines={2}>{nombreTerritorio}</Text>
+                  <Ionicons name="close" size={16} color="#0D9488" />
+                </Pressable>
+              ) : null}
               {filtrosActivos.map((filtro) => (
                 <View key={filtro.id} style={styles.chipActivo}>
                   <Ionicons name={filtro.icono} size={15} color="#0D9488" />
@@ -914,6 +957,48 @@ export default function BuscarServiciosScreen({
           </View>
         ) : null}
 
+        <SelectorVista opciones={VISTAS_EXPLORACION} vista={vistaExploracion ?? 'lista'}
+          seleccionar={(vista) => { setInteractuandoMapa(false); setVistaExploracion(vista); }} />
+        {mapaActivo ? <SelectorVista opciones={VISTAS_MAPA} vista={vistaMapa} seleccionar={setVistaMapa} /> : null}
+        {vistaExploracion !== null ? (
+          <MapaTerritorial activo={mapaActivo} departamento={departamento} distrito={distrito} modo={vistaMapa}
+            conteos={consultaMapa.conteos} cargandoConteos={consultaMapa.cargando} errorConteos={consultaMapa.error}
+            onReintentarConteos={consultaMapa.reintentar}
+            marcadores={marcadores} marcadorSeleccionado={grupoMarcador?.codigo ?? null}
+            onSeleccionarMarcador={setMarcadorSeleccionado}
+            onSeleccionar={seleccionarTerritorioMapa} onVolver={() => seleccionarTerritorioMapa(null, null)}
+            onInteractuar={setInteractuandoMapa} />
+        ) : null}
+
+        {resultadosMapaActivos ? (
+          <View style={styles.resultadosMapa}>
+            <Text style={styles.filtrosDescripcion}>
+              {vistaMapa === 'calor' ? 'Concentración aproximada de profesionales por distrito.'
+                : 'Zonas aproximadas de actividad profesional.'}
+            </Text>
+            {consultaMapa.error ? (
+              <Pressable accessibilityRole="button" onPress={consultaMapa.reintentar}>
+                <Text style={styles.botonSecundarioTexto}>{consultaMapa.error} Reintentar</Text>
+              </Pressable>
+            ) : consultaMapa.cargando && consultaMapa.totalServicios === undefined ? (
+              <ActivityIndicator accessibilityLabel="Buscando profesionales para el mapa" color="#0F766E" />
+            ) : !marcadores.length ? (
+              <Text style={styles.filtrosDescripcion}>
+                {consultaMapa.totalServicios
+                  ? 'Los servicios encontrados carecen de un distrito verificable. Puedes consultarlos en Lista.'
+                  : 'No encontramos servicios con estos filtros.'}
+              </Text>
+            ) : consultaMapa.totalServicios > consultaMapa.totalMarcables ? (
+              <Text style={styles.filtrosDescripcion}>Lista también incluye servicios sin una zona verificable para el mapa.</Text>
+            ) : null}
+            {vistaMapa === 'marcadores' && grupoMarcador ? (
+              <TarjetaMarcador key={grupoMarcador.codigo} grupo={grupoMarcador}
+                onCerrar={() => setMarcadorSeleccionado(null)}
+                onServicio={(servicioId) => navigation.navigate('DetalleServicio', { servicioId })}
+                onPerfil={(trabajadorId) => navigation.navigate('PerfilPublicoTrabajador', { trabajadorId })} />
+            ) : null}
+          </View>
+        ) : <>
         <View style={styles.resultadosCabecera}>
           <Text style={styles.resultadosTitulo}>
             {criteriosFoto ? 'Profesionales recomendados' : 'Servicios disponibles'}
@@ -1099,6 +1184,14 @@ export default function BuscarServiciosScreen({
                         )}
                       </Text>
                     </View>
+                    {!criteriosFoto && distanciaMaximaKm !== null && Number.isInteger(servicio.distanciaKm) ? (
+                      <View style={styles.categoriaFila}>
+                        <Ionicons name="navigate-outline" size={14} color="#667085" />
+                        <Text style={styles.categoriaNombre}>
+                          {textoBandaDistancia(servicio.distanciaKm)} al centro del servicio
+                        </Text>
+                      </View>
+                    ) : null}
                   </View>
 
                   <Ionicons
@@ -1233,6 +1326,7 @@ export default function BuscarServiciosScreen({
         {!cargando && !error ? <PaginationControls {...paginacion.props}
           pageSize={criteriosFoto ? PROFESIONALES_POR_PAGINA : paginacion.props.pageSize}
           loading={cargando} /> : null}
+        </>}
       </ScrollView>
 
       <AsistenteFotoModal visible={asistenteVisible}
@@ -1255,16 +1349,16 @@ export default function BuscarServiciosScreen({
         transparent
         animationType="slide"
         statusBarTranslucent
-        onRequestClose={cerrarFiltros}
+        onRequestClose={selectorUbicacionVisible ? cerrarSelectorUbicacion : cerrarFiltros}
       >
-        <View style={styles.modalFondo}>
+        <View style={selectorUbicacionVisible ? styles.editorUbicacionFiltro : styles.modalFondo}>
           <Pressable
-            style={styles.modalFondoCerrar}
+            style={[styles.modalFondoCerrar, selectorUbicacionVisible && styles.panelFiltrosOculto]}
             onPress={cerrarFiltros}
           />
 
           <SafeAreaView
-            style={styles.modalContenedor}
+            style={[styles.modalContenedor, selectorUbicacionVisible && styles.panelFiltrosOculto]}
           >
             <View
               style={styles.modalIndicador}
@@ -1427,316 +1521,38 @@ export default function BuscarServiciosScreen({
 {!cargando && !error ? <PaginationControls {...categoriasPagina.props} loading={cargando} /> : null}
 </>
 
-              <View
-                style={styles.separador}
-              />
-
-              <View
-                style={
-                  styles.seccionFiltroCabecera
-                }
-              >
-                <View
-                  style={
-                    styles.seccionFiltroIcono
-                  }
-                >
-                  <Ionicons
-                    name="location-outline"
-                    size={18}
-                    color="#2563EB"
-                  />
+              <View style={styles.separador} />
+              <View style={styles.seccionFiltroCabecera}>
+                <View style={styles.seccionFiltroIcono}>
+                  <Ionicons name="navigate-outline" size={18} color="#2563EB" />
                 </View>
-
-                <View>
-                  <Text
-                    style={
-                      styles.seccionFiltroTitulo
-                    }
-                  >
-                    Lugar
-                  </Text>
-
-                  <Text
-                    style={
-                      styles.seccionFiltroDescripcion
-                    }
-                  >
-                    Departamento, municipio o
-                    localidad
-                  </Text>
-                </View>
+                <Text style={styles.seccionFiltroTitulo}>Ubicación y distancia</Text>
               </View>
-
-              <View
-                style={[
-                  styles.campoFiltro,
-                  zonaTemporalSeleccionada &&
-                    styles.campoFiltroSeleccionado,
-                ]}
-              >
-                <Ionicons
-                  name="location-outline"
-                  size={20}
-                  color={
-                    zonaTemporalSeleccionada
-                      ? '#0D9488'
-                      : '#667085'
-                  }
-                />
-
-                <TextInput
-                  style={styles.campoFiltroInput}
-                  value={textoZonaTemporal}
-                  onChangeText={
-                    cambiarTextoZonaTemporal
-                  }
-                  placeholder="Ej. Santa Ana, Sonsonate..."
-                  placeholderTextColor="#98A2B3"
-                  returnKeyType="search"
-                />
-
-                {buscandoZonas ? (
-                  <ActivityIndicator
-                    size="small"
-                  />
-                ) : textoZonaTemporal ? (
-                  <Pressable
-                    onPress={
-                      limpiarZonaTemporal
-                    }
-                  >
-                    <Ionicons
-                      name="close-circle"
-                      size={21}
-                      color="#98A2B3"
-                    />
-                  </Pressable>
-                ) : null}
-              </View>
-
-              {zonaTemporalSeleccionada ? (
-                <View
-                  style={
-                    styles.ubicacionElegida
-                  }
-                >
-                  <Ionicons
-                    name="checkmark-circle"
-                    size={19}
-                    color="#0D9488"
-                  />
-
-                  <Text
-                    style={
-                      styles.ubicacionElegidaTexto
-                    }
-                  >
-                    {zonaCoberturaService.obtenerNombreZona(
-                      zonaTemporalSeleccionada
-                    )}
+              <Pressable accessibilityRole="button" accessibilityHint="Abre el mapa"
+                style={[styles.campoFiltro, styles.tarjetaZonaBusqueda, ubicacionTemporal && styles.campoFiltroSeleccionado]}
+                onPress={() => { Keyboard.dismiss(); setSelectorUbicacionVisible(true); }}>
+                <View style={styles.datosUbicacionFiltro}>
+                  <Text numberOfLines={2} style={styles.opcionFiltroTexto}>
+                    {ubicacionTemporal ? (ubicacionTemporal.localidad || 'Punto seleccionado en el mapa') : 'Configurar zona de búsqueda'}
                   </Text>
+                  {ubicacionTemporal ? (
+                    <Text style={styles.seccionFiltroDescripcion}>Radio de búsqueda · {ubicacionTemporal.radioKm} km</Text>
+                  ) : null}
                 </View>
+                <Ionicons name={ubicacionTemporal ? 'pencil-outline' : 'map-outline'} size={19} color="#2563EB" />
+              </Pressable>
+              <View style={styles.controlDistancia}>
+                <Text style={styles.opcionFiltroTexto}>Filtrar por distancia</Text>
+                <Switch accessibilityLabel="Filtrar por distancia" value={filtrarDistanciaTemporal}
+                  trackColor={{ true: '#0D9488' }}
+                  onValueChange={(activo) => { setFiltrarDistanciaTemporal(activo); setErrorFiltros(''); }} />
+              </View>
+              {reemplazaTerritorio && !quitarTerritorioTemporal ? (
+                <Text style={styles.seccionFiltroDescripcion}>Al aplicar la nueva distancia se quitará el filtro territorial.</Text>
               ) : null}
-
-              {!zonaTemporalSeleccionada &&
-              textoZonaTemporal.trim()
-                .length >= 2 &&
-              !buscandoZonas &&
-              sugerenciasZona.length ===
-                0 ? (
-                <View
-                  style={
-                    styles.sinUbicaciones
-                  }
-                >
-                  <Ionicons
-                    name="location-outline"
-                    size={18}
-                    color="#98A2B3"
-                  />
-
-                  <Text
-                    style={
-                      styles.sinUbicacionesTexto
-                    }
-                  >
-                    No encontramos ubicaciones
-                    con ese nombre.
-                  </Text>
-                </View>
-              ) : null}
-
-              {!zonaTemporalSeleccionada &&
-              sugerenciasZona.length >
-                0 ? (
-                <View
-                  style={
-                    styles.sugerencias
-                  }
-                >
-                  <Text
-                    style={
-                      styles.sugerenciasTitulo
-                    }
-                  >
-                    Ubicaciones encontradas
-                  </Text>
-
-                  {sugerenciasZona.map(
-                    (zona, index) => {
-                      const esUltima =
-                        index ===
-                        sugerenciasZona.length -
-                          1;
-
-                      return (
-                        <Pressable
-                          key={zona.id}
-                          style={[
-                            styles.sugerencia,
-                            esUltima &&
-                              styles.sugerenciaUltima,
-                          ]}
-                          onPress={() =>
-                            seleccionarZonaTemporal(
-                              zona
-                            )
-                          }
-                        >
-                          <View
-                            style={
-                              styles.sugerenciaIcono
-                            }
-                          >
-                            <Ionicons
-                              name="location-outline"
-                              size={18}
-                              color="#2563EB"
-                            />
-                          </View>
-
-                          <View
-                            style={
-                              styles.sugerenciaInformacion
-                            }
-                          >
-                            <Text
-                              style={
-                                styles.sugerenciaPrincipal
-                              }
-                            >
-                              {zona.localidad ||
-                                zona.municipio}
-                            </Text>
-
-                            <Text
-                              style={
-                                styles.sugerenciaSecundaria
-                              }
-                            >
-                              {[
-                                zona.localidad
-                                  ? zona.municipio
-                                  : null,
-                                zona.departamento,
-                              ]
-                                .filter(Boolean)
-                                .join(', ')}
-                            </Text>
-                          </View>
-
-                          <Ionicons
-                            name="chevron-forward"
-                            size={18}
-                            color="#98A2B3"
-                          />
-                        </Pressable>
-                      );
-                    }
-                  )}
-{!buscandoZonas && !zonaTemporalSeleccionada && textoZonaTemporal.trim().length >= 2 ? <PaginationControls {...zonasPagina.props} loading={buscandoZonas} /> : null}
-                </View>
-              ) : null}
-
-              <View
-                style={styles.separador}
-              />
-
-              <View
-                style={
-                  styles.seccionFiltroCabecera
-                }
-              >
-                <View
-                  style={
-                    styles.seccionFiltroIcono
-                  }
-                >
-                  <Ionicons
-                    name="calendar-outline"
-                    size={18}
-                    color="#2563EB"
-                  />
-                </View>
-
-                <View>
-                  <Text
-                    style={
-                      styles.seccionFiltroTitulo
-                    }
-                  >
-                    Disponibilidad
-                  </Text>
-
-                  <Text
-                    style={
-                      styles.seccionFiltroDescripcion
-                    }
-                  >
-                    Selecciona el día que
-                    necesitas el servicio
-                  </Text>
-                </View>
-              </View>
-
-              <View style={styles.dias}>
-                {DIAS_SEMANA.map(
-                  (dia) => {
-                    const seleccionado =
-                      diaTemporal ===
-                      dia.valor;
-
-                    return (
-                      <Pressable
-                        key={dia.valor}
-                        style={[
-                          styles.dia,
-                          seleccionado &&
-                            styles.diaSeleccionado,
-                        ]}
-                        onPress={() =>
-                          setDiaTemporal(
-                            seleccionado
-                              ? null
-                              : dia.valor
-                          )
-                        }
-                      >
-                        <Text
-                          style={[
-                            styles.diaTexto,
-                            seleccionado &&
-                              styles.diaTextoSeleccionado,
-                          ]}
-                        >
-                          {dia.etiqueta}
-                        </Text>
-                      </Pressable>
-                    );
-                  }
-                )}
-              </View>
+              <View style={styles.separador} />
+              <SelectorFiltro icono="star-outline" titulo="Calificación mínima" opciones={CALIFICACIONES}
+                valor={calificacionTemporal} seleccionar={setCalificacionTemporal} />
 
               <View
                 style={styles.separador}
@@ -1886,6 +1702,83 @@ export default function BuscarServiciosScreen({
                 </View>
               </View>
 
+              <View style={styles.separador} />
+              <View
+                style={
+                  styles.seccionFiltroCabecera
+                }
+              >
+                <View
+                  style={
+                    styles.seccionFiltroIcono
+                  }
+                >
+                  <Ionicons
+                    name="calendar-outline"
+                    size={18}
+                    color="#2563EB"
+                  />
+                </View>
+
+                <View>
+                  <Text
+                    style={
+                      styles.seccionFiltroTitulo
+                    }
+                  >
+                    Disponibilidad
+                  </Text>
+
+                  <Text
+                    style={
+                      styles.seccionFiltroDescripcion
+                    }
+                  >
+                    Selecciona el día que
+                    necesitas el servicio
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.dias}>
+                {DIAS_SEMANA.map(
+                  (dia) => {
+                    const seleccionado =
+                      diaTemporal ===
+                      dia.valor;
+
+                    return (
+                      <Pressable
+                        key={dia.valor}
+                        style={[
+                          styles.dia,
+                          seleccionado &&
+                            styles.diaSeleccionado,
+                        ]}
+                        onPress={() =>
+                          setDiaTemporal(
+                            seleccionado
+                              ? null
+                              : dia.valor
+                          )
+                        }
+                      >
+                        <Text
+                          style={[
+                            styles.diaTexto,
+                            seleccionado &&
+                              styles.diaTextoSeleccionado,
+                          ]}
+                        >
+                          {dia.etiqueta}
+                        </Text>
+                      </Pressable>
+                    );
+                  }
+                )}
+              </View>
+
+
               {errorFiltros ? (
                 <View
                   style={
@@ -1949,6 +1842,14 @@ export default function BuscarServiciosScreen({
               </Pressable>
             </View>
           </SafeAreaView>
+          {selectorUbicacionVisible ? (
+            <EditorCoberturaScreen selectorCliente={{
+              modo: 'zonaBusqueda',
+              inicial: ubicacionTemporal,
+              confirmar: confirmarZonaBusqueda,
+              cerrar: cerrarSelectorUbicacion,
+            }} />
+          ) : null}
         </View>
       </Modal>
     </SafeAreaView>
@@ -2100,6 +2001,14 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#0F766E',
   },
+  selectorVista: { flexDirection: 'row', gap: 4, marginTop: 12, padding: 4,
+    borderRadius: 12, backgroundColor: '#EEF3F4' },
+  opcionVista: { flex: 1, minHeight: 34, flexDirection: 'row', alignItems: 'center',
+    justifyContent: 'center', gap: 6, borderRadius: 9 },
+  opcionVistaActiva: { backgroundColor: '#FFFFFF' },
+  textoVista: { color: '#475467', fontSize: 13, fontWeight: '600' },
+  textoVistaActivo: { color: '#0F766E', fontWeight: '700' },
+  resultadosMapa: { marginTop: 10, gap: 8 },
   resultadosCabecera: {
     marginTop: 16,
     marginBottom: 12,
@@ -2299,6 +2208,14 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
     backgroundColor: 'rgba(16, 24, 40, 0.45)',
   },
+  editorUbicacionFiltro: {
+    flex: 1,
+    backgroundColor: '#F8FAFC',
+  },
+  panelFiltrosOculto: { display: 'none' },
+  datosUbicacionFiltro: { flex: 1 },
+  tarjetaZonaBusqueda: { paddingVertical: 8, gap: 8 },
+  controlDistancia: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   modalFondoCerrar: {
     flex: 1,
   },
@@ -2419,91 +2336,6 @@ const styles = StyleSheet.create({
   campoFiltroSeleccionado: {
     borderColor: '#5EEAD4',
     backgroundColor: '#F0FDFA',
-  },
-  campoFiltroInput: {
-    flex: 1,
-    marginHorizontal: 8,
-    fontSize: 14,
-    color: '#101828',
-  },
-  ubicacionElegida: {
-    marginTop: 9,
-    paddingHorizontal: 11,
-    paddingVertical: 9,
-    borderRadius: 10,
-    backgroundColor: '#F0FDFA',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-  },
-  ubicacionElegidaTexto: {
-    flex: 1,
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#0F766E',
-  },
-  sinUbicaciones: {
-    marginTop: 9,
-    padding: 11,
-    borderRadius: 10,
-    backgroundColor: '#F9FAFB',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-  },
-  sinUbicacionesTexto: {
-    flex: 1,
-    fontSize: 12,
-    color: '#667085',
-  },
-  sugerencias: {
-    marginTop: 9,
-    borderWidth: 1,
-    borderColor: '#EAECF0',
-    borderRadius: 13,
-    backgroundColor: '#FFFFFF',
-    overflow: 'hidden',
-  },
-  sugerenciasTitulo: {
-    paddingHorizontal: 13,
-    paddingTop: 11,
-    paddingBottom: 7,
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#667085',
-  },
-  sugerencia: {
-    minHeight: 57,
-    paddingHorizontal: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: '#F2F4F7',
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  sugerenciaUltima: {
-    borderBottomWidth: 0,
-  },
-  sugerenciaIcono: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
-    backgroundColor: '#EFF6FF',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  sugerenciaInformacion: {
-    flex: 1,
-    marginHorizontal: 10,
-  },
-  sugerenciaPrincipal: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#344054',
-  },
-  sugerenciaSecundaria: {
-    marginTop: 2,
-    fontSize: 11,
-    color: '#667085',
   },
   dias: {
     flexDirection: 'row',

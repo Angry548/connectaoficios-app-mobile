@@ -114,6 +114,12 @@ export const servicioService = {
     perfilTrabajadorId = null,
     categoriaId = null,
     zonaId = null,
+    departamento = null,
+    distrito = null,
+    calificacionMinima = null,
+    latitud = null,
+    longitud = null,
+    distanciaMaximaKm = null,
     diaSemana = null,
     estado = null,
     tarifaMinima = null,
@@ -126,6 +132,12 @@ export const servicioService = {
       perfilTrabajadorId,
       categoriaId,
       zonaId,
+      departamento,
+      distrito,
+      calificacionMinima,
+      latitud,
+      longitud,
+      distanciaMaximaKm,
       diaSemana,
       estado,
       tarifaMinima,
@@ -146,6 +158,14 @@ export const servicioService = {
     obtenerContenidoPagina(
       await servicioService.listar(filtros)
     ),
+
+  listarParaMapa: async (filtros, options = {}) => {
+    const response = await apiJava.get('/api/servicios/mapa', {
+      ...options,
+      params: limpiarParametros(filtros),
+    });
+    return response.data;
+  },
 
   listarPorTrabajador: async (
     perfilTrabajadorId,
