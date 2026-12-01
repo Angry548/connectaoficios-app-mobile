@@ -18,6 +18,7 @@ import {
 
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { textoFormaPago } from '../../components/FormasPagoServicio';
 import { solicitudService } from '../../services/solicitudService';
 import { userService } from '../../services/userService';
 
@@ -615,6 +616,12 @@ export default function DetalleSolicitudTrabajadorScreen({
             valor={
               solicitud.direccionServicio
             }
+          />
+
+          <FilaDato
+            icono="cash-outline"
+            etiqueta="Forma de pago"
+            valor={textoFormaPago(solicitud.formaPago)}
           />
 
           <View style={styles.descripcion}>

@@ -16,6 +16,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import FormasPagoServicio from '../../components/FormasPagoServicio';
 import { useFocusEffect } from '@react-navigation/native';
 import { servicioService } from '../../services/servicioService';
 import { disponibilidadService } from '../../services/disponibilidadService';
@@ -437,6 +438,12 @@ export default function DetalleServicioScreen({
           <Text style={styles.textoAuxiliar}>
             El precio final puede variar según las características del trabajo.
           </Text>
+          {servicio.formasPagoAceptadas?.length > 0 && (
+            <>
+              <Text style={styles.textoAuxiliar}>Formas de pago aceptadas</Text>
+              <FormasPagoServicio disponibles={servicio.formasPagoAceptadas} />
+            </>
+          )}
         </View>
 
         <View style={styles.tarjeta}>

@@ -22,6 +22,8 @@ import {
   SafeAreaView,
 } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import FormasPagoServicio from '../../components/FormasPagoServicio';
+import { servicioService } from '../../services/servicioService';
 import { CalendarioSolicitud, RelojSolicitud, horarioEnPasado, mostrarFechaSolicitud, mostrarHoraSolicitud }
   from '../../components/SelectoresFechaHoraSolicitud';
 import EditorCoberturaScreen from '../trabajador/EditorCoberturaScreen';
@@ -120,6 +122,29 @@ export default function CrearSolicitudScreen({
   const [enviando, setEnviando] =
     useState(false);
 
+  const [formasDisponibles, setFormasDisponibles] = useState([]);
+  const [formasSeleccionadas, setFormasSeleccionadas] = useState([]);
+  const [estadoFormas, setEstadoFormas] = useState('cargando');
+  const [intentoFormas, setIntentoFormas] = useState(0);
+  const formaPago = formasSeleccionadas[0];
+  const formaPagoValida = formasDisponibles.includes(formaPago);
+
+  useEffect(() => {
+    let vigente = true;
+    setEstadoFormas('cargando');
+    setFormasDisponibles([]);
+    servicioService.obtenerPorId(servicioId).then(servicio => {
+      if (!vigente) return;
+      const formas = servicio.formasPagoAceptadas ?? [];
+      setFormasDisponibles(formas);
+      setFormasSeleccionadas(formas.length === 1 ? formas : []);
+      setEstadoFormas(formas.length ? 'listo' : 'error');
+    }).catch(() => {
+      if (vigente) setEstadoFormas('error');
+    });
+    return () => { vigente = false; };
+  }, [servicioId, intentoFormas]);
+
   const [alturaTeclado, setAlturaTeclado] =
     useState(0);
 
@@ -152,6 +177,7 @@ export default function CrearSolicitudScreen({
       horaAproximada.trim().length > 0 &&
       Boolean(direccionBase) &&
       descripcionTrabajo.trim().length > 0 &&
+      formaPagoValida &&
       !enviando
     );
   }, [
@@ -159,6 +185,7 @@ export default function CrearSolicitudScreen({
     horaAproximada,
     direccionBase,
     descripcionTrabajo,
+    formaPagoValida,
     enviando,
   ]);
 
@@ -294,6 +321,11 @@ export default function CrearSolicitudScreen({
       return false;
     }
 
+    if (!formaPagoValida) {
+      Alert.alert('Forma de pago requerida', 'Selecciona una forma de pago aceptada por el trabajador.');
+      return false;
+    }
+
     return true;
   };
 
@@ -316,6 +348,7 @@ export default function CrearSolicitudScreen({
 
       const datos = {
         servicioId: Number(servicioId),
+        formaPago,
         clienteId: Number(clienteId),
         trabajadorId: Number(
           trabajadorId
@@ -661,6 +694,29 @@ export default function CrearSolicitudScreen({
             </Text>
           </View>
 
+          <View style={styles.tarjeta}>
+            <Text style={styles.formaPagoTitulo}>Forma de pago</Text>
+            {estadoFormas === 'cargando' && (
+              <ActivityIndicator size="small" color="#0D9488" />
+            )}
+            {estadoFormas === 'error' && (
+              <Pressable accessibilityRole="button" onPress={() => setIntentoFormas(intento => intento + 1)}>
+                <Text style={styles.formaPagoReintentar}>No se pudieron cargar las formas de pago. Reintentar</Text>
+              </Pressable>
+            )}
+            {estadoFormas === 'listo' && (
+              <FormasPagoServicio
+                disponibles={formasDisponibles}
+                seleccionadas={formasSeleccionadas}
+                onChange={setFormasSeleccionadas}
+                disabled={enviando || formasDisponibles.length === 1}
+              />
+            )}
+            <Text style={styles.formaPagoNota}>
+              Coordina el pago directamente con el trabajador. La app no realiza cobros.
+            </Text>
+          </View>
+
           <View style={styles.aviso}>
             <Ionicons
               name="information-circle-outline"
@@ -857,6 +913,9 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#D6E4EC',
   },
+  formaPagoTitulo: { color: '#101828', fontWeight: '700', fontSize: 16 },
+  formaPagoNota: { color: '#667085', fontSize: 13, marginTop: 8 },
+  formaPagoReintentar: { color: '#0F766E', fontWeight: '600', paddingVertical: 8 },
   tarjeta: {
     backgroundColor: '#FFFFFF',
     borderWidth: 1,

@@ -17,6 +17,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import FormasPagoServicio from '../../components/FormasPagoServicio';
 import { useFocusEffect } from '@react-navigation/native';
 import { servicioService } from '../../services/servicioService';
 import promocionService from '../../services/promocionService';
@@ -370,6 +371,8 @@ export default function MisServiciosScreen({
                 >
                   {servicio.descripcion}
                 </Text>
+
+                <FormasPagoServicio disponibles={servicio.formasPagoAceptadas ?? []} />
 
                 <View
                   style={styles.separador}

@@ -2,6 +2,7 @@ import { mensajeError } from '../../services/mensajesError';
 import PaginationControls from '../../components/PaginationControls';
 import { usePagination, useLocalPagination } from '../../hooks/usePagination';
 import { useFocusEffect } from '@react-navigation/native';
+import FormasPagoServicio from '../../components/FormasPagoServicio';
 import { listadosPaginados } from '../../services/listadosPaginados';
 import React, {
   useCallback,
@@ -230,6 +231,8 @@ export default function SolicitudesRecibidasScreen({
           {item.descripcionTrabajo ||
             'Sin descripción registrada'}
         </Text>
+
+        {item.formaPago && <FormasPagoServicio disponibles={[item.formaPago]} />}
 
         <View style={styles.tarjetaPie}>
           <View style={styles.datoPie}>

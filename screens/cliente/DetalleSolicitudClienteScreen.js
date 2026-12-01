@@ -21,6 +21,7 @@ import {
 
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { textoFormaPago } from '../../components/FormasPagoServicio';
 import { useFocusEffect } from '@react-navigation/native';
 
 import { solicitudService } from '../../services/solicitudService';
@@ -635,6 +636,12 @@ export default function DetalleSolicitudClienteScreen({
               valor={
                 solicitud.direccionServicio
               }
+            />
+
+            <FilaDato
+              icono="cash-outline"
+              etiqueta="Forma de pago"
+              valor={textoFormaPago(solicitud.formaPago)}
             />
 
             <FilaDato

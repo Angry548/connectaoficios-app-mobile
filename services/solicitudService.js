@@ -124,6 +124,8 @@ const normalizarSolicitud = (solicitud) => {
       solicitud.descripcionTrabajo ??
       '',
 
+    formaPago: solicitud.formaPago ?? null,
+
     estado:
       solicitud.estado ??
       '',

@@ -351,6 +351,7 @@ export const servicioService = {
     categoriaId,
     titulo,
     descripcion,
+    formasPagoAceptadas,
     tarifaMinima,
     tarifaMaxima = null,
     zonasCoberturaIds = [],
@@ -363,6 +364,7 @@ export const servicioService = {
       categoriaId: Number(categoriaId),
       titulo: titulo?.trim(),
       descripcion: descripcion?.trim(),
+      formasPagoAceptadas,
       tarifaMinima:
         normalizarNumero(tarifaMinima),
       tarifaMaxima:
@@ -388,6 +390,7 @@ export const servicioService = {
       categoriaId,
       titulo,
       descripcion,
+      formasPagoAceptadas,
       tarifaMinima,
       tarifaMaxima,
       zonasCoberturaIds,
@@ -399,7 +402,7 @@ export const servicioService = {
       );
     }
 
-    const datos = {};
+    const datos = { formasPagoAceptadas };
 
     if (
       categoriaId !== null &&
