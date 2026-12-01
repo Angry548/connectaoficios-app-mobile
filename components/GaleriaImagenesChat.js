@@ -30,7 +30,8 @@ export function VisorImagenesChat({ adjuntos, indiceInicial, onClose }) {
     setGuardando(true);
     try {
       const local = uri || await descargarAdjuntoChat(actual);
-      const permiso = await MediaLibrary.requestPermissionsAsync(true);
+      if (typeof local !== 'string' || !local.startsWith('file://')) throw new Error('Archivo local no disponible.');
+      const permiso = await MediaLibrary.requestPermissionsAsync(true, ['photo']);
       if (!permiso.granted) { Alert.alert('Permiso necesario', 'Permite guardar imágenes para continuar.'); return; }
       await MediaLibrary.Asset.create(local);
       Alert.alert('Imagen guardada');
