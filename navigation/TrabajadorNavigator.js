@@ -13,8 +13,9 @@ import SolicitudesRecibidasScreen from '../screens/trabajador/SolicitudesRecibid
 import DetalleSolicitudTrabajadorScreen from '../screens/trabajador/DetalleSolicitudTrabajadorScreen';
 import NotificacionesTrabajadorScreen from '../screens/trabajador/NotificacionesTrabajadorScreen';
 import PromocionesScreen from '../screens/trabajador/PromocionesScreen';
+import CrearPromocionScreen from '../screens/trabajador/CrearPromocionScreen';
 import DetallePromocionScreen from '../screens/trabajador/DetallePromocionScreen';
-import PagoPromocionScreen from '../screens/trabajador/PagoPromocionScreen';
+import PagoPromocionScreen, { ComprobantePromocionScreen } from '../screens/trabajador/PagoPromocionScreen';
 import HistorialPagosScreen from '../screens/trabajador/HistorialPagosScreen';
 import ReputacionScreen from '../screens/trabajador/ReputacionScreen';
 import ConversacionesScreen from '../screens/shared/ConversacionesScreen';
@@ -29,8 +30,10 @@ export default createRoleTabs([
     ['HomeTrabajador', HomeTrabajadorScreen],
     ['NotificacionesTrabajador', NotificacionesTrabajadorScreen],
     ['Promociones', PromocionesScreen],
+    ['CrearPromocion', CrearPromocionScreen],
     ['DetallePromocion', DetallePromocionScreen],
     ['PagoPromocion', PagoPromocionScreen],
+    ['ComprobantePromocion', ComprobantePromocionScreen],
     ['HistorialPagos', HistorialPagosScreen],
     ['Reputacion', ReputacionScreen],
   ] },
