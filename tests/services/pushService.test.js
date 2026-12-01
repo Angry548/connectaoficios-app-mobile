@@ -30,8 +30,8 @@ function cargarServicio(constants) {
 
 const expoGoConstants = {
   expoGoConfig: { name: 'Expo Go' },
-  appOwnership: null,
-  executionEnvironment: 'standalone',
+  appOwnership: 'expo',
+  executionEnvironment: 'storeClient',
   expoConfig: { extra: { eas: { projectId: 'project-id' } } },
 };
 const developmentBuildConstants = {
@@ -41,7 +41,7 @@ const developmentBuildConstants = {
   expoConfig: { extra: { eas: { projectId: 'project-id' } } },
 };
 
-test('Expo Go se detecta por expoGoConfig aunque los otros valores no lo indiquen', async () => {
+test('Expo Go se detecta por appOwnership expo', async () => {
   const service = cargarServicio(expoGoConstants);
 
   expect(service.esExpoGo()).toBe(true);
@@ -79,4 +79,23 @@ test('Development Build permite desregistrar su dispositivo al cerrar sesión', 
 
   expect(mockDelete).toHaveBeenCalledWith('/api/dispositivos-push/15');
   expect(mockSecureDelete).toHaveBeenCalledWith('pushDeviceId');
+});
+
+
+test.each(['standalone', 'storeClient'])('permite modulos nativos en %s sin senales de Expo Go', environment => {
+  const service = cargarServicio({ ...developmentBuildConstants, executionEnvironment: environment });
+  expect(service.esExpoGo()).toBe(false);
+  expect(service.disponible()).toBe(true);
+});
+
+test('appOwnership expo identifica Expo Go', () => {
+  const service = cargarServicio({ ...developmentBuildConstants, appOwnership: 'expo' });
+  expect(service.esExpoGo()).toBe(true);
+});
+
+
+test('manifiesto incorporado en APK no implica Expo Go', () => {
+  const service = cargarServicio({ ...developmentBuildConstants, expoGoConfig: { name: 'ConnectaOficios' } });
+  expect(service.esExpoGo()).toBe(false);
+  expect(service.disponible()).toBe(true);
 });
