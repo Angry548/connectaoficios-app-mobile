@@ -5,6 +5,7 @@ import React, {
 } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Image,
   Pressable,
   ScrollView,
@@ -209,6 +210,7 @@ export default function PerfilPublicoTrabajadorScreen({
     !Number.isInteger(id) ||
     id <= 0
   ) {
+    Alert.alert('No se puede reportar', 'No fue posible identificar al trabajador.');
     return;
   }
 
@@ -224,6 +226,7 @@ export default function PerfilPublicoTrabajadorScreen({
         usuario?.nombre ||
         'Trabajador',
 
+      objetivoFotoUrl: perfil?.fotoUrl || null,
       objetivoSubtitulo:
         perfil?.oficioPrincipal ||
         'Trabajador de ConnectaOficios',

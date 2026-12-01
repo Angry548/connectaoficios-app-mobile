@@ -7,6 +7,7 @@ import React, {
 
 import {
   ActivityIndicator,
+  Image,
   Alert,
   Keyboard,
   KeyboardAvoidingView,
@@ -55,6 +56,10 @@ export default function CrearReporteScreen({
         ? 'Servicio'
         : 'Usuario'
     );
+
+  const objetivoFotoUrl = typeof route?.params?.objetivoFotoUrl === 'string' ? route.params.objetivoFotoUrl.trim() : '';
+  const [errorFoto, setErrorFoto] = useState(false);
+  useEffect(() => { setErrorFoto(false); }, [objetivoFotoUrl]);
 
   const objetivoSubtitulo =
     route?.params?.objetivoSubtitulo ||
@@ -441,13 +446,11 @@ export default function CrearReporteScreen({
               <View
                 style={styles.objetivoIcono}
               >
-                <Ionicons
-                  name={
-                    obtenerIconoTipo()
-                  }
-                  size={24}
-                  color="#0D9488"
-                />
+                {tipo === 'USUARIO' && objetivoFotoUrl && !errorFoto ? (
+                  <Image accessibilityLabel="Foto del trabajador reportado" source={{ uri: objetivoFotoUrl }} style={{ width: 48, height: 48, borderRadius: 14 }} resizeMode="cover" onError={() => setErrorFoto(true)} />
+                ) : (
+                  <Ionicons name={obtenerIconoTipo()} size={24} color="#0D9488" />
+                )}
               </View>
 
               <View

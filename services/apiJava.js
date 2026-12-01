@@ -2,7 +2,7 @@ import { prepararError } from './mensajesError';
 import axios from 'axios';
 import { API_CONFIG } from '../config/apiConfig';
 import { secureStorage } from '../storage/secureStorage';
-import { authEvents } from './authEvents';
+import { manejar401 } from './renovacionSesion';
 
 const apiJava = axios.create({
   baseURL: API_CONFIG.JAVA_URL,
@@ -31,14 +31,7 @@ apiJava.interceptors.response.use(
   (response) => {
     return response;
   },
-  async (error) => {
-    if (error.response?.status === 401) {
-      await secureStorage.eliminarToken();
-      authEvents.notificarSesionExpirada();
-    }
-
-    return Promise.reject(error);
-  }
+  (error) => manejar401(apiJava, error)
 );
 
 export default apiJava;
