@@ -1,6 +1,7 @@
 import PaginationControls from '../../components/PaginationControls';
 import { usePagination, useLocalPagination } from '../../hooks/usePagination';
 import { useFocusEffect } from '@react-navigation/native';
+import FormasPagoServicio from '../../components/FormasPagoServicio';
 import { mensajeError } from '../../services/mensajesError';
 import React, {
   useCallback,
@@ -346,6 +347,8 @@ export default function MisSolicitudesScreen({
                     color="#98A2B3"
                   />
                 </View>
+
+                {solicitud.formaPago && <FormasPagoServicio disponibles={[solicitud.formaPago]} />}
 
                 <View style={styles.datosFila}>
                   <View style={styles.dato}>

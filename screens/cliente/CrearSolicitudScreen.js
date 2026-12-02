@@ -9,6 +9,7 @@ import {
   Alert,
   Keyboard,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -21,6 +22,11 @@ import {
   SafeAreaView,
 } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import FormasPagoServicio from '../../components/FormasPagoServicio';
+import { servicioService } from '../../services/servicioService';
+import { CalendarioSolicitud, RelojSolicitud, horarioEnPasado, mostrarFechaSolicitud, mostrarHoraSolicitud }
+  from '../../components/SelectoresFechaHoraSolicitud';
+import EditorCoberturaScreen from '../trabajador/EditorCoberturaScreen';
 import {
   solicitudService,
 } from '../../services/solicitudService';
@@ -101,10 +107,12 @@ export default function CrearSolicitudScreen({
     setHoraAproximada,
   ] = useState('');
 
-  const [
-    direccionServicio,
-    setDireccionServicio,
-  ] = useState('');
+  const [selector, setSelector] = useState(null);
+  const [lugarServicio, setLugarServicio] = useState(null);
+  const [direccionManual, setDireccionManual] = useState('');
+  const [referenciaAdicional, setReferenciaAdicional] = useState('');
+  const direccionBase = lugarServicio?.direccion || direccionManual.trim();
+  const direccionServicio = [direccionBase, referenciaAdicional.trim()].filter(Boolean).join(' · ');
 
   const [
     descripcionTrabajo,
@@ -113,6 +121,29 @@ export default function CrearSolicitudScreen({
 
   const [enviando, setEnviando] =
     useState(false);
+
+  const [formasDisponibles, setFormasDisponibles] = useState([]);
+  const [formasSeleccionadas, setFormasSeleccionadas] = useState([]);
+  const [estadoFormas, setEstadoFormas] = useState('cargando');
+  const [intentoFormas, setIntentoFormas] = useState(0);
+  const formaPago = formasSeleccionadas[0];
+  const formaPagoValida = formasDisponibles.includes(formaPago);
+
+  useEffect(() => {
+    let vigente = true;
+    setEstadoFormas('cargando');
+    setFormasDisponibles([]);
+    servicioService.obtenerPorId(servicioId).then(servicio => {
+      if (!vigente) return;
+      const formas = servicio.formasPagoAceptadas ?? [];
+      setFormasDisponibles(formas);
+      setFormasSeleccionadas(formas.length === 1 ? formas : []);
+      setEstadoFormas(formas.length ? 'listo' : 'error');
+    }).catch(() => {
+      if (vigente) setEstadoFormas('error');
+    });
+    return () => { vigente = false; };
+  }, [servicioId, intentoFormas]);
 
   const [alturaTeclado, setAlturaTeclado] =
     useState(0);
@@ -140,70 +171,35 @@ export default function CrearSolicitudScreen({
     };
   }, []);
 
-  const fechaMinima = useMemo(
-    () => obtenerFechaMinima(),
-    []
-  );
-
   const formularioValido = useMemo(() => {
     return (
       fechaPropuesta.trim().length > 0 &&
       horaAproximada.trim().length > 0 &&
-      direccionServicio.trim().length > 0 &&
+      Boolean(direccionBase) &&
       descripcionTrabajo.trim().length > 0 &&
+      formaPagoValida &&
       !enviando
     );
   }, [
     fechaPropuesta,
     horaAproximada,
-    direccionServicio,
+    direccionBase,
     descripcionTrabajo,
+    formaPagoValida,
     enviando,
   ]);
 
-  const formatearFecha = (texto) => {
-    const soloNumeros = texto.replace(
-      /\D/g,
-      ''
-    );
-
-    let resultado =
-      soloNumeros.substring(0, 4);
-
-    if (soloNumeros.length > 4) {
-      resultado += `-${soloNumeros.substring(
-        4,
-        6
-      )}`;
-    }
-
-    if (soloNumeros.length > 6) {
-      resultado += `-${soloNumeros.substring(
-        6,
-        8
-      )}`;
-    }
-
-    setFechaPropuesta(resultado);
+  const abrirSelector = (nombre) => {
+    Keyboard.dismiss();
+    setSelector(nombre);
   };
+  const cerrarSelector = () => setSelector(null);
 
-  const formatearHora = (texto) => {
-    const soloNumeros = texto.replace(
-      /\D/g,
-      ''
-    );
-
-    let resultado =
-      soloNumeros.substring(0, 2);
-
-    if (soloNumeros.length > 2) {
-      resultado += `:${soloNumeros.substring(
-        2,
-        4
-      )}`;
-    }
-
-    setHoraAproximada(resultado);
+  const confirmarLugar = (seleccion) => {
+    if (lugarServicio?.coordenadas.latitude !== seleccion.coordenadas.latitude ||
+        lugarServicio?.coordenadas.longitude !== seleccion.coordenadas.longitude) setDireccionManual('');
+    setLugarServicio(seleccion);
+    cerrarSelector();
   };
 
   const obtenerMensajeError = (error, fallback = "No se pudo registrar la solicitud.") => mensajeError(error, fallback);
@@ -242,7 +238,7 @@ export default function CrearSolicitudScreen({
     if (!fecha) {
       Alert.alert(
         'Fecha requerida',
-        'Ingresa la fecha propuesta para realizar el servicio.'
+        'Selecciona la fecha propuesta para realizar el servicio.'
       );
 
       return false;
@@ -251,13 +247,13 @@ export default function CrearSolicitudScreen({
     if (!validarFecha(fecha)) {
       Alert.alert(
         'Fecha no válida',
-        'Ingresa la fecha con el formato AAAA-MM-DD.'
+        'Selecciona una fecha válida en el calendario.'
       );
 
       return false;
     }
 
-    if (fecha < fechaMinima) {
+    if (fecha < obtenerFechaMinima()) {
       Alert.alert(
         'Fecha no válida',
         'La fecha propuesta no puede ser anterior a la fecha actual.'
@@ -269,7 +265,7 @@ export default function CrearSolicitudScreen({
     if (!hora) {
       Alert.alert(
         'Hora requerida',
-        'Ingresa una hora aproximada para el servicio.'
+        'Selecciona una hora aproximada para el servicio.'
       );
 
       return false;
@@ -278,16 +274,21 @@ export default function CrearSolicitudScreen({
     if (!validarHora(hora)) {
       Alert.alert(
         'Hora no válida',
-        'Ingresa la hora con el formato HH:MM.'
+        'Selecciona una hora válida en el reloj.'
       );
 
       return false;
     }
 
-    if (!direccion) {
+    if (horarioEnPasado(fecha, hora)) {
+      Alert.alert('Horario no disponible', 'La fecha y hora deben corresponder a un momento futuro.');
+      return false;
+    }
+
+    if (!direccionBase) {
       Alert.alert(
         'Dirección requerida',
-        'Ingresa la dirección donde se realizará el servicio.'
+        'Confirma el punto en el mapa y completa la dirección si hace falta.'
       );
 
       return false;
@@ -296,7 +297,7 @@ export default function CrearSolicitudScreen({
     if (direccion.length > 255) {
       Alert.alert(
         'Dirección demasiado larga',
-        'La dirección no puede superar los 255 caracteres.'
+        'La dirección y la referencia adicional no pueden superar los 255 caracteres en total.'
       );
 
       return false;
@@ -317,6 +318,11 @@ export default function CrearSolicitudScreen({
         'La descripción no puede superar los 1000 caracteres.'
       );
 
+      return false;
+    }
+
+    if (!formaPagoValida) {
+      Alert.alert('Forma de pago requerida', 'Selecciona una forma de pago aceptada por el trabajador.');
       return false;
     }
 
@@ -342,6 +348,7 @@ export default function CrearSolicitudScreen({
 
       const datos = {
         servicioId: Number(servicioId),
+        formaPago,
         clienteId: Number(clienteId),
         trabajadorId: Number(
           trabajadorId
@@ -365,6 +372,14 @@ export default function CrearSolicitudScreen({
         'Solicitud enviada',
         'Tu solicitud fue enviada correctamente al trabajador.',
         [
+          {
+            text: 'Abrir chat',
+            onPress: () => navigation.navigate('Chat', {
+              conversacionId: solicitudCreada.conversacionId,
+              solicitudId: solicitudCreada.idSolicitud,
+              servicioTitulo: solicitudCreada.servicioTitulo || servicioTitulo,
+            }),
+          },
           {
             text: 'Ver solicitud',
             onPress: () => {
@@ -527,68 +542,27 @@ export default function CrearSolicitudScreen({
               </View>
             </View>
 
-            <Text style={styles.etiqueta}>
-              Fecha propuesta
-            </Text>
+            <Text style={styles.etiqueta}>Fecha propuesta</Text>
+            <Pressable accessibilityRole="button"
+              accessibilityLabel={fechaPropuesta ? 'Fecha propuesta, ' + mostrarFechaSolicitud(fechaPropuesta) : 'Fecha propuesta'}
+              style={styles.campoContenedor} onPress={() => abrirSelector('fecha')} disabled={enviando}>
+              <Ionicons name="calendar-outline" size={20} color="#667085" />
+              <Text style={[styles.campo, !fechaPropuesta && styles.placeholder]}>
+                {fechaPropuesta ? mostrarFechaSolicitud(fechaPropuesta) : 'Seleccionar fecha'}
+              </Text>
+              <Ionicons name="chevron-down" size={17} color="#667085" />
+            </Pressable>
 
-            <View
-              style={styles.campoContenedor}
-            >
-              <Ionicons
-                name="calendar-outline"
-                size={20}
-                color="#667085"
-              />
-
-              <TextInput
-                style={styles.campo}
-                value={fechaPropuesta}
-                onChangeText={formatearFecha}
-                placeholder="AAAA-MM-DD"
-                placeholderTextColor="#98A2B3"
-                keyboardType="number-pad"
-                maxLength={10}
-                editable={!enviando}
-              />
-            </View>
-
-            <Text style={styles.ayuda}>
-              Fecha mínima: {fechaMinima}
-            </Text>
-
-            <Text
-              style={[
-                styles.etiqueta,
-                styles.etiquetaSeparada,
-              ]}
-            >
-              Hora aproximada
-            </Text>
-
-            <View
-              style={styles.campoContenedor}
-            >
-              <Ionicons
-                name="time-outline"
-                size={20}
-                color="#667085"
-              />
-
-              <TextInput
-                style={styles.campo}
-                value={horaAproximada}
-                onChangeText={formatearHora}
-                placeholder="HH:MM"
-                placeholderTextColor="#98A2B3"
-                keyboardType="number-pad"
-                maxLength={5}
-                editable={!enviando}
-              />
-            </View>
-
-            <Text style={styles.ayuda}>
-              Ejemplo: 14:30
-            </Text>
+            <Text style={[styles.etiqueta, styles.etiquetaSeparada]}>Hora aproximada</Text>
+            <Pressable accessibilityRole="button"
+              accessibilityLabel={horaAproximada ? 'Hora aproximada, ' + mostrarHoraSolicitud(horaAproximada) : 'Hora aproximada'}
+              style={styles.campoContenedor} onPress={() => abrirSelector('hora')} disabled={enviando}>
+              <Ionicons name="time-outline" size={20} color="#667085" />
+              <Text style={[styles.campo, !horaAproximada && styles.placeholder]}>
+                {horaAproximada ? mostrarHoraSolicitud(horaAproximada) : 'Seleccionar hora'}
+              </Text>
+              <Ionicons name="chevron-down" size={17} color="#667085" />
+            </Pressable>
           </View>
 
           <View style={styles.tarjeta}>
@@ -622,48 +596,36 @@ export default function CrearSolicitudScreen({
               </View>
             </View>
 
-            <Text style={styles.etiqueta}>
-              Dirección
-            </Text>
-
-            <View
-              style={[
-                styles.campoContenedor,
-                styles.campoMultilinea,
-              ]}
-            >
-              <Ionicons
-                name="location-outline"
-                size={20}
-                color="#667085"
-                style={
-                  styles.iconoMultilinea
-                }
-              />
-
-              <TextInput
-                style={[
-                  styles.campo,
-                  styles.textoMultilinea,
-                ]}
-                value={direccionServicio}
-                onChangeText={
-                  setDireccionServicio
-                }
-                placeholder="Ej. Colonia, calle, número de casa y referencias"
-                placeholderTextColor="#98A2B3"
-                multiline
-                maxLength={255}
-                editable={!enviando}
-                textAlignVertical="top"
-              />
-            </View>
-
-            <Text
-              style={styles.contadorCaracteres}
-            >
-              {direccionServicio.length}/255
-            </Text>
+            <Pressable accessibilityRole="button"
+              accessibilityLabel={lugarServicio ? 'Editar lugar del servicio' : 'Elegir ubicación en el mapa'}
+              accessibilityHint={direccionBase || undefined}
+              style={styles.campoContenedor} onPress={() => abrirSelector('lugar')} disabled={enviando}>
+              <Ionicons name="location-outline" size={20} color="#667085" />
+              <Text style={[styles.campo, !lugarServicio && styles.placeholder]}>
+                {direccionBase || (lugarServicio ? 'Punto seleccionado en el mapa' : 'Elegir ubicación en el mapa')}
+              </Text>
+              <Ionicons name={lugarServicio ? 'pencil-outline' : 'map-outline'} size={19} color="#2563EB" />
+            </Pressable>
+            {lugarServicio && !lugarServicio.direccion ? <>
+              <Text style={[styles.etiqueta, styles.etiquetaSeparada]}>Completar dirección</Text>
+              <Text style={styles.ayudaDireccion}>El punto quedó seleccionado. Escribe la dirección para indicar dónde se realizará el servicio.</Text>
+              <View style={styles.campoContenedor}>
+                <TextInput accessibilityLabel="Completar dirección" style={styles.campoSinIcono} maxLength={255}
+                  value={direccionManual} onChangeText={setDireccionManual} editable={!enviando}
+                  placeholder="Ej. Colonia y calle" placeholderTextColor="#98A2B3" multiline />
+              </View>
+            </> : null}
+            {lugarServicio ? <>
+              <Text style={[styles.etiqueta, styles.etiquetaSeparada]}>Referencia adicional (opcional)</Text>
+              <View style={styles.campoContenedor}>
+                <TextInput accessibilityLabel="Referencia adicional" style={styles.campoSinIcono} maxLength={255}
+                  value={referenciaAdicional} onChangeText={setReferenciaAdicional} editable={!enviando}
+                  placeholder="Ej. Casa 12, portón azul" placeholderTextColor="#98A2B3" multiline />
+              </View>
+              <Text style={[styles.contadorCaracteres, direccionServicio.length > 255 && styles.limiteExcedido]}>
+                {direccionServicio.length}/255
+              </Text>
+            </> : null}
           </View>
 
           <View style={styles.tarjeta}>
@@ -729,6 +691,29 @@ export default function CrearSolicitudScreen({
               style={styles.contadorCaracteres}
             >
               {descripcionTrabajo.length}/1000
+            </Text>
+          </View>
+
+          <View style={styles.tarjeta}>
+            <Text style={styles.formaPagoTitulo}>Forma de pago</Text>
+            {estadoFormas === 'cargando' && (
+              <ActivityIndicator size="small" color="#0D9488" />
+            )}
+            {estadoFormas === 'error' && (
+              <Pressable accessibilityRole="button" onPress={() => setIntentoFormas(intento => intento + 1)}>
+                <Text style={styles.formaPagoReintentar}>No se pudieron cargar las formas de pago. Reintentar</Text>
+              </Pressable>
+            )}
+            {estadoFormas === 'listo' && (
+              <FormasPagoServicio
+                disponibles={formasDisponibles}
+                seleccionadas={formasSeleccionadas}
+                onChange={setFormasSeleccionadas}
+                disabled={enviando || formasDisponibles.length === 1}
+              />
+            )}
+            <Text style={styles.formaPagoNota}>
+              Coordina el pago directamente con el trabajador. La app no realiza cobros.
             </Text>
           </View>
 
@@ -810,6 +795,27 @@ export default function CrearSolicitudScreen({
           </Pressable>
         </ScrollView>
       </KeyboardAvoidingView>
+      <Modal visible={selector !== null} transparent animationType="slide"
+        onRequestClose={cerrarSelector}>
+        {selector === 'lugar' ? (
+          <EditorCoberturaScreen selectorCliente={{ modo: 'lugarServicio', inicial: lugarServicio,
+            confirmar: confirmarLugar, cerrar: cerrarSelector }} />
+        ) : selector ? (
+          <SafeAreaView style={styles.fondoSelector}>
+            <View style={styles.marcoSelector}>
+              <ScrollView style={styles.selectorScroll} contentContainerStyle={styles.contenidoSelector}>
+                {selector === 'fecha' ? (
+                  <CalendarioSolicitud valor={fechaPropuesta} onCancelar={cerrarSelector}
+                    onConfirmar={(fecha) => { setFechaPropuesta(fecha); cerrarSelector(); }} />
+                ) : (
+                  <RelojSolicitud valor={horaAproximada} fecha={fechaPropuesta} onCancelar={cerrarSelector}
+                    onConfirmar={(hora) => { setHoraAproximada(hora); cerrarSelector(); }} />
+                )}
+              </ScrollView>
+            </View>
+          </SafeAreaView>
+        ) : null}
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -907,6 +913,9 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#D6E4EC',
   },
+  formaPagoTitulo: { color: '#101828', fontWeight: '700', fontSize: 16 },
+  formaPagoNota: { color: '#667085', fontSize: 13, marginTop: 8 },
+  formaPagoReintentar: { color: '#0F766E', fontWeight: '600', paddingVertical: 8 },
   tarjeta: {
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
@@ -965,23 +974,14 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#101828',
   },
-  ayuda: {
-    marginTop: 6,
-    fontSize: 11,
-    color: '#667085',
-  },
-  campoMultilinea: {
-    minHeight: 100,
-    alignItems: 'flex-start',
-  },
-  iconoMultilinea: {
-    marginTop: 14,
-  },
-  textoMultilinea: {
-    minHeight: 96,
-    paddingTop: 13,
-    paddingBottom: 13,
-  },
+  placeholder: { color: '#667085' },
+  campoSinIcono: { flex: 1, paddingVertical: 10, fontSize: 14, color: '#101828' },
+  ayudaDireccion: { fontSize: 12, color: '#667085', marginBottom: 8 },
+  limiteExcedido: { color: '#B42318' },
+  fondoSelector: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 16, backgroundColor: '#10182880' },
+  marcoSelector: { width: '100%', maxWidth: 374, maxHeight: '100%', borderRadius: 18, overflow: 'hidden', backgroundColor: '#FFFFFF' },
+  selectorScroll: { flexGrow: 0 },
+  contenidoSelector: { padding: 16 },
   campoDescripcion: {
     minHeight: 135,
     alignItems: 'flex-start',

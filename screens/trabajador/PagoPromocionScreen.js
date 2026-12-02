@@ -1,706 +1,213 @@
-import React, {
-  useEffect,
-  useState,
-} from 'react';
-import {
-  ActivityIndicator,
-  Alert,
-  Keyboard,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { StackActions, usePreventRemove } from '@react-navigation/native';
+import promocionService from '../../services/promocionService';
 import transaccionPagoService from '../../services/transaccionPagoService';
+import { mensajeError } from '../../services/mensajesError';
+import DesglosePromocion, { nombresMetodosSimulados } from './DesglosePromocion';
 
-const obtenerMensajeError = (
-  error,
-  mensajePredeterminado
-) =>
-  error?.response?.data?.message ||
-  error?.response?.data?.mensaje ||
-  error?.response?.data?.error ||
-  error?.message ||
-  mensajePredeterminado;
+const metodos = [
+  { id: 'STRIPE_SIMULADO', icono: 'card-outline', detalle: 'Tarjeta de demostración · •••• 4242' },
+  { id: 'TIGO_MONEY_SIMULADO', icono: 'wallet-outline', detalle: 'Billetera de demostración · Cuenta demo' },
+];
 
-const validarVencimiento = (valor) => {
-  const coincidencia =
-    /^(\d{2})\/(\d{2})$/.exec(valor);
-
-  if (!coincidencia) {
-    return false;
-  }
-
-  const mes = Number(coincidencia[1]);
-  const anio = 2000 + Number(coincidencia[2]);
-
-  if (mes < 1 || mes > 12) {
-    return false;
-  }
-
-  const ahora = new Date();
-  const ultimoDia =
-    new Date(anio, mes, 0, 23, 59, 59);
-
-  return ultimoDia >= ahora;
-};
-
-export default function PagoPromocionScreen({
-  navigation,
-  route,
-}) {
-  const {
-    promocionId,
-    servicioTitulo,
-    planNombre,
-    duracionDias,
-    costoTotal,
-  } = route.params ?? {};
-
-  const [nombreTitular, setNombreTitular] =
-    useState('');
-
-  const [numeroTarjeta, setNumeroTarjeta] =
-    useState('');
-
-  const [vencimiento, setVencimiento] =
-    useState('');
-
-  const [cvv, setCvv] = useState('');
-
-  const [procesando, setProcesando] =
-    useState(false);
-
-  const [alturaTeclado, setAlturaTeclado] =
-    useState(0);
-
+function usarConsulta(cargar, id) {
+  const [intento, setIntento] = useState(0);
+  const [estado, setEstado] = useState({ cargando: true, datos: null, error: '' });
   useEffect(() => {
-    const mostrar = Keyboard.addListener(
-      Platform.OS === 'ios'
-        ? 'keyboardWillShow'
-        : 'keyboardDidShow',
-      (event) => {
-        setAlturaTeclado(
-          event?.endCoordinates?.height ?? 0
-        );
-      }
-    );
+    const controller = new AbortController();
+    setEstado({ cargando: true, datos: null, error: '' });
+    cargar(id, { signal: controller.signal })
+      .then(datos => {
+        if (!controller.signal.aborted) setEstado({ cargando: false, datos, error: '' });
+      })
+      .catch(error => {
+        if (!controller.signal.aborted) {
+          setEstado({ cargando: false, datos: null, error: mensajeError(error, 'No se pudo cargar la información del pago.') });
+        }
+      });
+    return () => controller.abort();
+  }, [cargar, id, intento]);
+  return { ...estado, reintentar: () => setIntento(valor => valor + 1) };
+}
 
-    const ocultar = Keyboard.addListener(
-      Platform.OS === 'ios'
-        ? 'keyboardWillHide'
-        : 'keyboardDidHide',
-      () => {
-        setAlturaTeclado(0);
-      }
-    );
-
-    return () => {
-      mostrar.remove();
-      ocultar.remove();
-    };
-  }, []);
-
-  const cambiarNumeroTarjeta = (valor) => {
-    const numeros =
-      valor.replace(/\D/g, '').slice(0, 16);
-
-    const formateado =
-      numeros
-        .replace(/(.{4})/g, '$1 ')
-        .trim();
-
-    setNumeroTarjeta(formateado);
-  };
-
-  const cambiarVencimiento = (valor) => {
-    const numeros =
-      valor.replace(/\D/g, '').slice(0, 4);
-
-    if (numeros.length <= 2) {
-      setVencimiento(numeros);
-      return;
-    }
-
-    setVencimiento(
-      `${numeros.slice(0, 2)}/${numeros.slice(2)}`
-    );
-  };
-
-  const validarFormulario = () => {
-    if (nombreTitular.trim().length < 3) {
-      Alert.alert(
-        'Nombre requerido',
-        'Ingresa el nombre del titular de la tarjeta.'
-      );
-
-      return false;
-    }
-
-    const numero =
-      numeroTarjeta.replace(/\D/g, '');
-
-    if (numero.length !== 16) {
-      Alert.alert(
-        'Tarjeta no válida',
-        'El número de tarjeta debe contener exactamente 16 dígitos.'
-      );
-
-      return false;
-    }
-
-    if (!validarVencimiento(vencimiento)) {
-      Alert.alert(
-        'Vencimiento no válido',
-        'Ingresa una fecha válida en formato MM/AA.'
-      );
-
-      return false;
-    }
-
-    if (!/^\d{3}$/.test(cvv)) {
-      Alert.alert(
-        'CVV no válido',
-        'El CVV debe contener 3 dígitos.'
-      );
-
-      return false;
-    }
-
-    return true;
-  };
-
-  const procesarPago = async () => {
-    if (!validarFormulario()) {
-      return;
-    }
-
-    Alert.alert(
-      'Confirmar pago simulado',
-      `Se procesará un pago simulado de $${Number(
-        costoTotal ?? 0
-      ).toFixed(2)} USD. No se realizará ningún cobro real.`,
-      [
-        {
-          text: 'Volver',
-          style: 'cancel',
-        },
-        {
-          text: 'Confirmar',
-          onPress: async () => {
-            setProcesando(true);
-
-            try {
-              const transaccion =
-                await transaccionPagoService.crear(
-                  promocionId,
-                  costoTotal,
-                  'USD'
-                );
-
-              await transaccionPagoService
-                .procesarPagoSimulado(
-                  transaccion.id
-                );
-
-              Keyboard.dismiss();
-
-              Alert.alert(
-                'Promoción activada',
-                'El pago simulado fue aprobado y tu servicio ya se encuentra destacado.',
-                [
-                  {
-                    text: 'Ver promociones',
-                    onPress: () => {
-                      navigation.popToTop();
-                      navigation.navigate(
-                        'Promociones'
-                      );
-                    },
-                  },
-                ],
-                {
-                  cancelable: false,
-                }
-              );
-            } catch (error) {
-              Alert.alert(
-                'No se pudo procesar el pago',
-                obtenerMensajeError(
-                  error,
-                  'Ocurrió un error al procesar el pago simulado.'
-                )
-              );
-            } finally {
-              setProcesando(false);
-            }
-          },
-        },
-      ]
-    );
-  };
-
+function Pantalla({ titulo, navigation, busy = false, children }) {
   return (
     <SafeAreaView style={styles.contenedor}>
       <View style={styles.encabezado}>
-        <Pressable
-          style={styles.botonVolver}
-          onPress={() => navigation.goBack()}
-          disabled={procesando}
-        >
-          <Ionicons
-            name="arrow-back"
-            size={23}
-            color="#101828"
-          />
+        <Pressable accessibilityRole="button" accessibilityLabel="Regresar" disabled={busy}
+          style={styles.volver} onPress={() => navigation.goBack()}>
+          <Ionicons name="arrow-back" size={23} color="#101828" />
         </Pressable>
-
-        <View style={styles.encabezadoTexto}>
-          <Text style={styles.titulo}>
-            Pago simulado
-          </Text>
-
-          <Text style={styles.subtitulo}>
-            Activar promoción
-          </Text>
-        </View>
+        <Text style={styles.titulo}>{titulo}</Text>
       </View>
-
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={[
-          styles.contenido,
-          {
-            paddingBottom:
-              alturaTeclado > 0
-                ? alturaTeclado + 24
-                : 32,
-          },
-        ]}
-        keyboardShouldPersistTaps="always"
-        keyboardDismissMode="none"
-        showsVerticalScrollIndicator={false}
-      >
-        <View style={styles.aviso}>
-          <View style={styles.avisoIcono}>
-            <Ionicons
-              name="information-circle-outline"
-              size={23}
-              color="#2563EB"
-            />
-          </View>
-
-          <View style={styles.flex}>
-            <Text style={styles.avisoTitulo}>
-              Pago de demostración
-            </Text>
-
-            <Text style={styles.avisoTexto}>
-              Este formulario simula el proceso de pago.
-              No ingreses información bancaria real y no
-              se realizará ningún cobro.
-            </Text>
-          </View>
-        </View>
-
-        <View style={styles.tarjeta}>
-          <Text style={styles.tarjetaTitulo}>
-            Resumen de la promoción
-          </Text>
-
-          <View style={styles.filaResumen}>
-            <Text style={styles.resumenEtiqueta}>
-              Servicio
-            </Text>
-
-            <Text style={styles.resumenValor}>
-              {servicioTitulo || 'Servicio'}
-            </Text>
-          </View>
-
-          <View style={styles.separador} />
-
-          <View style={styles.filaResumen}>
-            <Text style={styles.resumenEtiqueta}>
-              Plan
-            </Text>
-
-            <Text style={styles.resumenValor}>
-              {planNombre || 'Plan'}
-            </Text>
-          </View>
-
-          <View style={styles.separador} />
-
-          <View style={styles.filaResumen}>
-            <Text style={styles.resumenEtiqueta}>
-              Duración
-            </Text>
-
-            <Text style={styles.resumenValor}>
-              {Number(duracionDias ?? 0)} días
-            </Text>
-          </View>
-
-          <View style={styles.separador} />
-
-          <View style={styles.filaResumen}>
-            <Text style={styles.resumenEtiqueta}>
-              Total
-            </Text>
-
-            <Text style={styles.total}>
-              ${Number(costoTotal ?? 0).toFixed(2)} USD
-            </Text>
-          </View>
-        </View>
-
-        <View style={styles.tarjeta}>
-          <View style={styles.tituloPagoFila}>
-            <View style={styles.iconoTarjeta}>
-              <Ionicons
-                name="card-outline"
-                size={23}
-                color="#2563EB"
-              />
-            </View>
-
-            <View style={styles.flex}>
-              <Text style={styles.tarjetaTitulo}>
-                Datos de pago
-              </Text>
-
-              <Text style={styles.tarjetaSubtitulo}>
-                Utiliza datos ficticios para la demostración
-              </Text>
-            </View>
-          </View>
-
-          <Text style={styles.etiqueta}>
-            Nombre del titular
-          </Text>
-
-          <View style={styles.inputContenedor}>
-            <Ionicons
-              name="person-outline"
-              size={20}
-              color="#667085"
-            />
-
-            <TextInput
-              style={styles.input}
-              value={nombreTitular}
-              onChangeText={setNombreTitular}
-              placeholder="Nombre completo"
-              placeholderTextColor="#98A2B3"
-              autoCapitalize="words"
-              editable={!procesando}
-            />
-          </View>
-
-          <Text style={styles.etiqueta}>
-            Número de tarjeta
-          </Text>
-
-          <View style={styles.inputContenedor}>
-            <Ionicons
-              name="card-outline"
-              size={20}
-              color="#667085"
-            />
-
-            <TextInput
-              style={styles.input}
-              value={numeroTarjeta}
-              onChangeText={cambiarNumeroTarjeta}
-              placeholder="0000 0000 0000 0000"
-              placeholderTextColor="#98A2B3"
-              keyboardType="number-pad"
-              maxLength={19}
-              editable={!procesando}
-            />
-          </View>
-
-          <View style={styles.camposFila}>
-            <View style={styles.campoMitad}>
-              <Text style={styles.etiqueta}>
-                Vencimiento
-              </Text>
-
-              <View style={styles.inputContenedor}>
-                <Ionicons
-                  name="calendar-outline"
-                  size={19}
-                  color="#667085"
-                />
-
-                <TextInput
-                  style={styles.input}
-                  value={vencimiento}
-                  onChangeText={cambiarVencimiento}
-                  placeholder="MM/AA"
-                  placeholderTextColor="#98A2B3"
-                  keyboardType="number-pad"
-                  maxLength={5}
-                  editable={!procesando}
-                />
-              </View>
-            </View>
-
-            <View style={styles.campoMitad}>
-              <Text style={styles.etiqueta}>
-                CVV
-              </Text>
-
-              <View style={styles.inputContenedor}>
-                <Ionicons
-                  name="lock-closed-outline"
-                  size={19}
-                  color="#667085"
-                />
-
-                <TextInput
-                  style={styles.input}
-                  value={cvv}
-                  onChangeText={(valor) =>
-                    setCvv(
-                      valor
-                        .replace(/\D/g, '')
-                        .slice(0, 3)
-                    )
-                  }
-                  placeholder="000"
-                  placeholderTextColor="#98A2B3"
-                  keyboardType="number-pad"
-                  secureTextEntry
-                  maxLength={3}
-                  editable={!procesando}
-                />
-              </View>
-            </View>
-          </View>
-        </View>
-
-        <Pressable
-          style={[
-            styles.botonPagar,
-            procesando &&
-              styles.botonDeshabilitado,
-          ]}
-          onPress={procesarPago}
-          disabled={procesando}
-        >
-          {procesando ? (
-            <ActivityIndicator
-              size="small"
-              color="#FFFFFF"
-            />
-          ) : (
-            <Ionicons
-              name="shield-checkmark-outline"
-              size={21}
-              color="#FFFFFF"
-            />
-          )}
-
-          <Text style={styles.botonPagarTexto}>
-            {procesando
-              ? 'Procesando...'
-              : `Pagar $${Number(
-                  costoTotal ?? 0
-                ).toFixed(2)} USD`}
-          </Text>
-        </Pressable>
-      </ScrollView>
+      <ScrollView contentContainerStyle={styles.contenido}>{children}</ScrollView>
     </SafeAreaView>
   );
 }
 
+function Boton({ etiqueta, onPress, disabled, busy }) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityState={{ disabled: Boolean(disabled || busy) }}
+      disabled={disabled || busy} onPress={onPress}
+      style={[styles.boton, (disabled || busy) && styles.deshabilitado]}>
+      {busy ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.botonTexto}>{etiqueta}</Text>}
+    </Pressable>
+  );
+}
+
+function EstadoConsulta({ consulta }) {
+  if (consulta.cargando) return <ActivityIndicator color="#0D9488" />;
+  if (!consulta.error) return null;
+  return (
+    <View style={styles.tarjeta}>
+      <Text accessibilityRole="alert" style={styles.error}>{consulta.error}</Text>
+      <Boton etiqueta="Reintentar" onPress={consulta.reintentar} />
+    </View>
+  );
+}
+
+export default function PagoPromocionScreen({ route, navigation }) {
+  const { promocionId, servicioTitulo } = route.params;
+  const consulta = usarConsulta(promocionService.obtenerPorId, promocionId);
+  const promocion = consulta.datos;
+  const [metodo, setMetodo] = useState(null);
+  const [resultado, setResultado] = useState(null);
+  const [procesando, setProcesando] = useState(false);
+  const [error, setError] = useState('');
+  const [reciboId, setReciboId] = useState(null);
+  const procesandoRef = useRef(false);
+  // Mantiene la misma transacción si se pierde la respuesta al confirmar.
+  const pendiente = useRef(null);
+
+  usePreventRemove(procesando, () => {});
+  useEffect(() => {
+    if (reciboId) navigation.replace('ComprobantePromocion', { transaccionId: reciboId });
+  }, [reciboId, navigation.replace]);
+
+  const confirmar = async () => {
+    if (!metodo || resultado == null || procesandoRef.current || promocion?.total == null) return;
+    procesandoRef.current = true;
+    setProcesando(true);
+    setError('');
+    try {
+      if (!pendiente.current) pendiente.current = await transaccionPagoService.iniciarSimulado(promocionId);
+      const intento = pendiente.current;
+      const pago = intento.estado === 'APROBADA' ? intento
+        : await transaccionPagoService.procesarPagoSimulado(intento.id, metodo, resultado);
+      if (pago.estado === 'APROBADA') {
+        setReciboId(pago.id);
+      } else if (pago.estado === 'RECHAZADA') {
+        pendiente.current = null;
+        setResultado(null);
+        setError('Pago simulado rechazado. La promoción sigue pendiente y puedes reintentar.');
+      }
+    } catch (err) {
+      setError(mensajeError(err, 'No se pudo confirmar el intento. Intenta nuevamente.'));
+    } finally {
+      procesandoRef.current = false;
+      setProcesando(false);
+    }
+  };
+
+  return (
+    <Pantalla titulo="Pagar promoción" navigation={navigation} busy={procesando}>
+      <Text style={styles.aviso}>Simulación académica sin cobros reales. Los métodos son ilustrativos y no tienen conexión con Stripe ni Tigo Money.</Text>
+      <EstadoConsulta consulta={consulta} />
+      {promocion && (
+        <>
+          <View style={styles.tarjeta}>
+            <Text style={styles.nombre}>{servicioTitulo || `Servicio #${promocion.servicioId}`}</Text>
+            <Text style={styles.texto}>{promocion.planNombre}{promocion.duracionAcordadaDias ? ` · ${promocion.duracionAcordadaDias} días` : ''}</Text>
+            <DesglosePromocion {...promocion} />
+          </View>
+          {promocion.estado === 'PENDIENTE' && promocion.total != null ? (
+            <>
+              <View style={styles.tarjeta}>
+                <Text style={styles.nombre}>Método de pago simulado</Text>
+                {metodos.map(opcion => (
+                  <Pressable key={opcion.id} accessibilityRole="radio" accessibilityState={{ checked: metodo === opcion.id }}
+                    disabled={procesando} onPress={() => setMetodo(opcion.id)}
+                    style={[styles.opcion, metodo === opcion.id && styles.seleccion]}>
+                    <Ionicons name={opcion.icono} size={22} color="#0F766E" />
+                    <View style={styles.flex}>
+                      <Text style={styles.nombre}>{nombresMetodosSimulados[opcion.id]}</Text>
+                      <Text style={styles.texto}>{opcion.detalle}</Text>
+                    </View>
+                    {metodo === opcion.id && <Ionicons name="checkmark-circle" size={20} color="#0F766E" />}
+                  </Pressable>
+                ))}
+              </View>
+              <View style={styles.tarjeta}>
+                <Text style={styles.nombre}>Resultado a simular</Text>
+                <View style={styles.resultados}>
+                  {[true, false].map(valor => (
+                    <Pressable key={String(valor)} accessibilityRole="radio"
+                      accessibilityState={{ checked: resultado === valor }} disabled={procesando}
+                      onPress={() => setResultado(valor)}
+                      style={[styles.opcion, resultado === valor && styles.seleccion]}>
+                      <Text style={styles.nombre}>{valor ? 'Aprobado' : 'Rechazado'}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
+              {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+              <Boton etiqueta="Confirmar pago simulado" onPress={confirmar}
+                busy={procesando} disabled={!metodo || resultado == null || Boolean(reciboId)} />
+            </>
+          ) : (
+            <Text style={styles.texto}>{promocion.total == null
+              ? 'Esta promoción anterior no conserva un importe acordado para la simulación.'
+              : 'La promoción ya no está pendiente de pago. Consulta el detalle para ver sus transacciones.'}</Text>
+          )}
+        </>
+      )}
+    </Pantalla>
+  );
+}
+
+export function ComprobantePromocionScreen({ route, navigation }) {
+  const consulta = usarConsulta(transaccionPagoService.obtenerPorId, route.params.transaccionId);
+  const pago = consulta.datos;
+  return (
+    <Pantalla titulo="Comprobante de demostración" navigation={navigation}>
+      <EstadoConsulta consulta={consulta} />
+      {pago?.simulada && pago.estado === 'APROBADA' ? (
+        <View style={styles.tarjeta}>
+          <Ionicons name="checkmark-circle" size={42} color="#0D9488" />
+          <Text style={styles.titulo}>Pago simulado aprobado</Text>
+          <Text selectable style={styles.texto}>Referencia {pago.referenciaExterna}</Text>
+          <Text style={styles.nombre}>{pago.servicioTitulo}</Text>
+          <Text style={styles.texto}>{pago.planNombre}</Text>
+          <Text style={styles.texto}>{nombresMetodosSimulados[pago.metodoSimulado]}</Text>
+          <Text style={styles.texto}>{new Date(pago.fecha).toLocaleString('es-SV')}</Text>
+          <DesglosePromocion {...pago} total={pago.monto} />
+          <Text style={styles.aviso}>Comprobante de demostración sin validez fiscal ni bancaria.</Text>
+        </View>
+      ) : pago && <Text style={styles.texto}>El intento no tiene un comprobante de pago simulado aprobado.</Text>}
+      <Boton etiqueta="Volver a mis promociones" onPress={() => navigation.dispatch(StackActions.popTo('Promociones'))} />
+    </Pantalla>
+  );
+}
+
 const styles = StyleSheet.create({
-  contenedor: {
-    flex: 1,
-    backgroundColor: '#F8FAFC',
-  },
-  encabezado: {
-    paddingHorizontal: 18,
-    paddingVertical: 16,
-    backgroundColor: '#FFFFFF',
-    borderBottomWidth: 1,
-    borderBottomColor: '#EAECF0',
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  botonVolver: {
-    width: 42,
-    height: 42,
-    borderRadius: 14,
-    backgroundColor: '#F2F4F7',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 12,
-  },
-  encabezadoTexto: {
-    flex: 1,
-  },
-  titulo: {
-    fontSize: 20,
-    fontWeight: '700',
-    color: '#101828',
-  },
-  subtitulo: {
-    marginTop: 2,
-    fontSize: 13,
-    color: '#667085',
-  },
-  scroll: {
-    flex: 1,
-  },
-  contenido: {
-    padding: 18,
-    gap: 16,
-  },
-  flex: {
-    flex: 1,
-  },
-  aviso: {
-    flexDirection: 'row',
-    backgroundColor: '#EFF6FF',
-    borderWidth: 1,
-    borderColor: '#BFDBFE',
-    borderRadius: 16,
-    padding: 15,
-    gap: 12,
-  },
-  avisoIcono: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    backgroundColor: '#FFFFFF',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  avisoTitulo: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#1D4ED8',
-  },
-  avisoTexto: {
-    marginTop: 4,
-    fontSize: 13,
-    lineHeight: 19,
-    color: '#475467',
-  },
-  tarjeta: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: '#EAECF0',
-    padding: 17,
-  },
-  tarjetaTitulo: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#101828',
-  },
-  tarjetaSubtitulo: {
-    marginTop: 3,
-    fontSize: 12,
-    color: '#667085',
-  },
-  filaResumen: {
-    marginTop: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 16,
-  },
-  resumenEtiqueta: {
-    fontSize: 13,
-    color: '#667085',
-  },
-  resumenValor: {
-    flex: 1,
-    textAlign: 'right',
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#344054',
-  },
-  total: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: '#2563EB',
-  },
-  separador: {
-    height: 1,
-    backgroundColor: '#EAECF0',
-    marginTop: 14,
-  },
-  tituloPagoFila: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    marginBottom: 18,
-  },
-  iconoTarjeta: {
-    width: 42,
-    height: 42,
-    borderRadius: 13,
-    backgroundColor: '#EFF6FF',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  etiqueta: {
-    marginBottom: 7,
-    marginTop: 12,
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#344054',
-  },
-  inputContenedor: {
-    minHeight: 50,
-    borderWidth: 1,
-    borderColor: '#D0D5DD',
-    borderRadius: 13,
-    backgroundColor: '#FFFFFF',
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 13,
-    gap: 9,
-  },
-  input: {
-    flex: 1,
-    color: '#101828',
-    fontSize: 14,
-    paddingVertical: 12,
-  },
-  camposFila: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  campoMitad: {
-    flex: 1,
-  },
-  botonPagar: {
-    minHeight: 54,
-    borderRadius: 15,
-    backgroundColor: '#2563EB',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 9,
-    paddingHorizontal: 18,
-  },
-  botonPagarTexto: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
-  botonDeshabilitado: {
-    opacity: 0.65,
-  },
+  contenedor: { flex: 1, backgroundColor: '#F8FAFC' },
+  encabezado: { backgroundColor: '#FFFFFF', padding: 16, flexDirection: 'row', alignItems: 'center', gap: 12, borderBottomWidth: 1, borderColor: '#EAECF0' },
+  volver: { padding: 8, backgroundColor: '#F2F4F7', borderRadius: 12 },
+  titulo: { color: '#101828', fontSize: 20, fontWeight: '700', flexShrink: 1 },
+  contenido: { gap: 12, padding: 16, paddingBottom: 32 },
+  tarjeta: { borderRadius: 16, borderWidth: 1, borderColor: '#EAECF0', backgroundColor: '#FFFFFF', padding: 14, gap: 9 },
+  opcion: { flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 12, borderWidth: 1, borderColor: '#EAECF0', padding: 10 },
+  seleccion: { backgroundColor: '#F0FDFA', borderColor: '#0D9488' },
+  nombre: { color: '#101828', fontWeight: '700', fontSize: 15 },
+  texto: { color: '#475467' },
+  flex: { flex: 1 },
+  resultados: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  aviso: { backgroundColor: '#F0FDFA', color: '#115E59', borderRadius: 12, padding: 12, lineHeight: 19 },
+  error: { color: '#B42318' },
+  boton: { backgroundColor: '#0F766E', borderRadius: 12, minHeight: 46, alignItems: 'center', justifyContent: 'center' },
+  deshabilitado: { opacity: 0.5 },
+  botonTexto: { color: '#FFFFFF', fontWeight: '700' },
 });

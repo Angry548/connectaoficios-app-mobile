@@ -1,6 +1,7 @@
 import { jwtDecode } from 'jwt-decode';
 import apiDotNet from './apiDotNet';
 import { secureStorage } from '../storage/secureStorage';
+import { renovarSesionCompartida, cerrarSesionRemota, invalidarRenovaciones } from './renovacionSesion';
 
 const ROLES_MOVIL = ['CLIENTE', 'TRABAJADOR'];
 
@@ -75,9 +76,9 @@ const validarTokenMovil = (token) => {
     const tiempoActual = Math.floor(Date.now() / 1000);
 
     if (payload.exp <= tiempoActual) {
-      throw new Error(
-        'La sesión ha expirado. Inicia sesión nuevamente.'
-      );
+      const error = new Error('La sesión ha expirado.');
+      error.codigo = 'TOKEN_EXPIRADO';
+      throw error;
     }
   }
 
@@ -131,7 +132,7 @@ export const authService = {
     const response = await apiDotNet.post('/api/users/login', {
       correo,
       password,
-    });
+    }, { skipAuthRefresh: true });
 
     const data = response.data;
 
@@ -141,9 +142,12 @@ export const authService = {
       );
     }
 
+    if (!data.refreshToken || typeof data.refreshToken !== 'string' || !data.refreshToken.trim()) {
+      throw new Error('El servidor no devolvió un token de renovación.');
+    }
     const usuario = construirUsuarioDesdeToken(data.token);
-
-    await secureStorage.guardarToken(data.token);
+    invalidarRenovaciones();
+    await secureStorage.guardarSesion({ token: data.token, refreshToken: data.refreshToken });
 
     return {
       ...data,
@@ -152,8 +156,12 @@ export const authService = {
     };
   },
 
+  renovarSesion: renovarSesionCompartida,
+  validarSesionRenovada: (token) => construirUsuarioDesdeToken(token),
   logout: async () => {
-    await secureStorage.eliminarToken();
+    invalidarRenovaciones();
+    try { await cerrarSesionRemota(); } catch {}
+    finally { await secureStorage.eliminarSesion(); }
   },
 
   obtenerToken: async () => {
@@ -167,16 +175,21 @@ export const authService = {
       return null;
     }
 
+    let usuario;
     try {
-      const usuario = construirUsuarioDesdeToken(token);
-      const confirmada = await secureStorage.obtenerIdentidadConfirmada();
-      return confirmada && String(confirmada.id) === usuario.id
-        ? { ...usuario, nombre: confirmada.nombre, correo: confirmada.correo }
-        : usuario;
-    } catch {
-      await secureStorage.eliminarToken();
+      usuario = construirUsuarioDesdeToken(token);
+    } catch (error) {
+      if (error.codigo === 'TOKEN_EXPIRADO') {
+        await renovarSesionCompartida();
+        return authService.obtenerUsuario();
+      }
+      await secureStorage.eliminarSesion();
       return null;
     }
+    const confirmada = await secureStorage.obtenerIdentidadConfirmada();
+    return confirmada && String(confirmada.id) === usuario.id
+      ? { ...usuario, nombre: confirmada.nombre, correo: confirmada.correo }
+      : usuario;
   },
 
   obtenerRol: async () => {
@@ -189,19 +202,5 @@ export const authService = {
     return obtenerRolToken(token);
   },
 
-  estaAutenticado: async () => {
-    const token = await secureStorage.obtenerToken();
-
-    if (!token) {
-      return false;
-    }
-
-    try {
-      validarTokenMovil(token);
-      return true;
-    } catch {
-      await secureStorage.eliminarToken();
-      return false;
-    }
-  },
+  estaAutenticado: async () => Boolean(await authService.obtenerUsuario()),
 };

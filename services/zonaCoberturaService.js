@@ -58,6 +58,11 @@ const listarActivas = async (options = {}) => {
     .filter(Boolean);
 };
 
+const listarTerritorios = async (options = {}) => {
+  const response = await apiJava.get('/api/zonas-cobertura/territorios', options);
+  return response.data;
+};
+
 const obtenerPorId = async (
   id,
   options = {}
@@ -248,6 +253,7 @@ const guardarZonasDelServicio = async (
 
 export const zonaCoberturaService = {
   listarActivas,
+  listarTerritorios,
   obtenerPorId,
   buscar,
   buscarPorDepartamento,

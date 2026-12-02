@@ -11,6 +11,13 @@ const normalizarTransaccion = (transaccion) => {
     servicioId: transaccion.servicioId ?? null,
     trabajadorId: transaccion.trabajadorId ?? null,
     monto: Number(transaccion.monto ?? 0),
+    precioBase: transaccion.precioBase ?? null,
+    porcentajeComision: transaccion.porcentajeComision ?? null,
+    importeComision: transaccion.importeComision ?? null,
+    simulada: transaccion.simulada ?? null,
+    metodoSimulado: transaccion.metodoSimulado ?? null,
+    servicioTitulo: transaccion.servicioTitulo ?? '',
+    planNombre: transaccion.planNombre ?? '',
     moneda: transaccion.moneda ?? '',
     referenciaExterna: transaccion.referenciaExterna ?? null,
     estado: transaccion.estado ?? '',
@@ -18,18 +25,12 @@ const normalizarTransaccion = (transaccion) => {
   };
 };
 
-const crear = async (
-  promocionId,
-  monto,
-  moneda = 'USD',
-  options = {}
-) => {
+const iniciarSimulado = async (promocionId, options = {}) => {
   const response = await apiJava.post(
     '/api/transacciones-pago',
     {
       promocionId: Number(promocionId),
-      monto: Number(monto),
-      moneda,
+      simulada: true,
     },
     options
   );
@@ -39,11 +40,13 @@ const crear = async (
 
 const procesarPagoSimulado = async (
   transaccionId,
+  metodo,
+  aprobado,
   options = {}
 ) => {
   const response = await apiJava.put(
     `/api/transacciones-pago/${transaccionId}/pago-simulado`,
-    null,
+    { metodo, aprobado },
     options
   );
 
@@ -119,7 +122,7 @@ const calcularBalance = (transacciones = []) =>
     );
 
 export const transaccionPagoService = {
-  crear,
+  iniciarSimulado,
   procesarPagoSimulado,
   obtenerMisTransacciones,
   obtenerPorId,

@@ -1,6 +1,7 @@
 import * as SecureStore from 'expo-secure-store';
 
 const TOKEN_KEY = 'userToken';
+const REFRESH_TOKEN_KEY = 'refreshToken';
 const IDENTITY_KEY = 'confirmedAccountIdentity';
 
 export const secureStorage = {
@@ -29,6 +30,23 @@ export const secureStorage = {
   eliminarToken: async () => {
     await SecureStore.deleteItemAsync(TOKEN_KEY);
     await SecureStore.deleteItemAsync(IDENTITY_KEY);
+  },
+
+  guardarRefreshToken: async (token) => SecureStore.setItemAsync(REFRESH_TOKEN_KEY, token),
+  obtenerRefreshToken: async () => SecureStore.getItemAsync(REFRESH_TOKEN_KEY),
+  eliminarRefreshToken: async () => SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY),
+  guardarSesion: async ({ token, refreshToken }, conservarIdentidad = false) => {
+    try {
+      await SecureStore.setItemAsync(REFRESH_TOKEN_KEY, refreshToken);
+      await SecureStore.setItemAsync(TOKEN_KEY, token);
+      if (!conservarIdentidad) await SecureStore.deleteItemAsync(IDENTITY_KEY);
+    } catch (error) {
+      await Promise.allSettled([SecureStore.deleteItemAsync(TOKEN_KEY), SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY), SecureStore.deleteItemAsync(IDENTITY_KEY)]);
+      throw error;
+    }
+  },
+  eliminarSesion: async () => {
+    await Promise.all([SecureStore.deleteItemAsync(TOKEN_KEY), SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY), SecureStore.deleteItemAsync(IDENTITY_KEY)]);
   },
 
   existeToken: async () => {

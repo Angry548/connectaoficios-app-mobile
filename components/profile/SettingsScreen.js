@@ -47,6 +47,9 @@ export default function SettingsScreen({ navigation, profesional = false }) {
           descripcion="Actualiza la contraseña de tu cuenta."
           onPress={() => navigation.navigate('ChangePassword')} />
         <Text style={styles.seccion}>Cuenta</Text>
+        <SettingsItem icono="flag-outline" titulo="Mis reportes"
+          descripcion="Consulta el estado de las denuncias que enviaste."
+          onPress={() => navigation.navigate('MisReportes')} />
         <SettingsItem icono="log-out-outline" titulo="Cerrar sesión" descripcion="Finaliza la sesión actual."
           peligro onPress={salir} disabled={saliendo} cargando={saliendo} />
       </ScrollView>

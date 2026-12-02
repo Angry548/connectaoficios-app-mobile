@@ -21,6 +21,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import FormasPagoServicio from '../../components/FormasPagoServicio';
 import { servicioService } from '../../services/servicioService';
 
 export default function EditarServicioScreen({
@@ -41,6 +42,7 @@ export default function EditarServicioScreen({
   const [titulo, setTitulo] = useState('');
   const [descripcion, setDescripcion] = useState('');
   const [tarifaMinima, setTarifaMinima] = useState('');
+  const [formasPagoAceptadas, setFormasPagoAceptadas] = useState([]);
   const [tarifaMaxima, setTarifaMaxima] = useState('');
   const [estado, setEstado] = useState('');
   const [cargando, setCargando] = useState(true);
@@ -105,6 +107,7 @@ export default function EditarServicioScreen({
       setBusquedaCategoria(categoriaActual?.nombre ?? '');
       setTitulo(servicioActual.titulo ?? '');
       setDescripcion(servicioActual.descripcion ?? '');
+      setFormasPagoAceptadas(servicioActual.formasPagoAceptadas ?? []);
       setTarifaMinima(
         servicioActual.tarifaMinima !== null &&
           servicioActual.tarifaMinima !== undefined
@@ -304,6 +307,10 @@ export default function EditarServicioScreen({
   };
 
   const guardarCambios = async () => {
+    if (!formasPagoAceptadas.length) {
+      Alert.alert('Formas de pago requeridas', 'Selecciona al menos una forma de pago.');
+      return;
+    }
     if (guardando || !validarFormulario()) {
       return;
     }
@@ -322,6 +329,7 @@ export default function EditarServicioScreen({
             categoriaId: Number(categoriaId),
             titulo: titulo.trim(),
             descripcion: descripcion.trim(),
+            formasPagoAceptadas,
             tarifaMinima: Number(
               normalizarDecimal(tarifaMinima)
             ),
@@ -864,6 +872,16 @@ export default function EditarServicioScreen({
               placeholderTextColor="#98A2B3"
             />
           </View>
+        </View>
+
+        <View style={styles.seccion}>
+          <Text style={styles.seccionTitulo}>Formas de pago aceptadas</Text>
+          <FormasPagoServicio
+            multiple
+            seleccionadas={formasPagoAceptadas}
+            onChange={setFormasPagoAceptadas}
+            disabled={guardando || cambiandoEstado || eliminando}
+          />
         </View>
 
         <Pressable

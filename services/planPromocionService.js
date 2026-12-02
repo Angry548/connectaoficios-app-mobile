@@ -31,12 +31,16 @@ const normalizarPlan = (plan) => {
     descripcion: plan.descripcion ?? '',
     duracionDias: Number(plan.duracionDias ?? 0),
     precio: Number(plan.precio ?? 0),
+    porcentajeComision: plan.porcentajeComision ?? null,
+    importeComision: plan.importeComision ?? null,
+    total: plan.total ?? null,
     activo: Boolean(plan.activo),
   };
 };
 
 const normalizarLista = (data) =>
   obtenerContenidoPagina(data)
+    .filter(plan => plan?.precio != null && plan?.duracionDias != null)
     .map(normalizarPlan)
     .filter(Boolean);
 

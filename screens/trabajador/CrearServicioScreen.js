@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import FormasPagoServicio from '../../components/FormasPagoServicio';
 import { servicioService } from '../../services/servicioService';
 
 export default function CrearServicioScreen({ navigation }) {
@@ -29,6 +30,7 @@ export default function CrearServicioScreen({ navigation }) {
   const [titulo, setTitulo] = useState('');
   const [descripcion, setDescripcion] = useState('');
   const [tarifaMinima, setTarifaMinima] = useState('');
+  const [formasPagoAceptadas, setFormasPagoAceptadas] = useState([]);
   const [tarifaMaxima, setTarifaMaxima] = useState('');
   const [guardando, setGuardando] = useState(false);
   const [alturaTeclado, setAlturaTeclado] = useState(0);
@@ -223,6 +225,10 @@ export default function CrearServicioScreen({ navigation }) {
   };
 
   const guardarServicio = async () => {
+    if (!formasPagoAceptadas.length) {
+      Alert.alert('Formas de pago requeridas', 'Selecciona al menos una forma de pago.');
+      return;
+    }
     if (guardando || !validarFormulario()) {
       return;
     }
@@ -232,6 +238,7 @@ export default function CrearServicioScreen({ navigation }) {
 
     try {
       await servicioService.crearServicio({
+        formasPagoAceptadas,
         categoriaId,
         titulo,
         descripcion,
@@ -584,6 +591,16 @@ export default function CrearServicioScreen({ navigation }) {
               La tarifa máxima es opcional. Puedes indicar solamente el precio mínimo desde el cual ofreces tu servicio.
             </Text>
           </View>
+        </View>
+
+        <View style={styles.seccion}>
+          <Text style={styles.seccionTitulo}>Formas de pago aceptadas</Text>
+          <FormasPagoServicio
+            multiple
+            seleccionadas={formasPagoAceptadas}
+            onChange={setFormasPagoAceptadas}
+            disabled={guardando}
+          />
         </View>
 
         <Pressable
