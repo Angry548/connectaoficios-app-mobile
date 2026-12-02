@@ -4,12 +4,16 @@ import ProfileHeader from '../../components/profile/ProfileHeader';
 import UserAvatar from '../../components/UserAvatar';
 import { useAuth } from '../../context/AuthContext';
 import { perfilStyles } from '../../components/profile/profileStyles';
+import { leerUbicacionBase, puntoDeCobertura } from '../../services/coberturaTrabajador';
+import { describirCoordenadas } from '../../services/ubicacionBusquedaFoto';
+import * as Location from 'expo-location';
 import React, {
   useCallback,
   useState,
 } from 'react';
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -30,6 +34,7 @@ import {
 
 export default function MiPerfilProfesionalScreen({
   navigation,
+  route,
 }) {
   const { usuario } = useAuth();
   const [perfil, setPerfil] = useState(null);
@@ -37,6 +42,10 @@ export default function MiPerfilProfesionalScreen({
   const [actualizando, setActualizando] =
     useState(false);
   const [error, setError] = useState('');
+  const [base, setBase] = useState(null);
+  const [estadoBase, setEstadoBase] = useState('cargando');
+  const guardada = route?.params?.zonaPerfilGuardada;
+
 
   const cargarPerfil = useCallback(
     async (mostrarCarga = true) => {
@@ -77,9 +86,38 @@ export default function MiPerfilProfesionalScreen({
     }, [cargarPerfil])
   );
 
+  const cargarBase = useCallback(async (vigente) => {
+    setEstadoBase('cargando');
+    try {
+      const ubicacion = await leerUbicacionBase();
+      if (!vigente()) return;
+      const punto = puntoDeCobertura({ ubicacion });
+      if (!punto) { setBase(null); setEstadoBase('lista'); return; }
+      const confirmada = guardada?.ubicacion;
+      const mismoPunto = confirmada?.latitud === ubicacion.latitud && confirmada?.longitud === ubicacion.longitud;
+      const inicial = ubicacion.localidad ?? (mismoPunto ? guardada.localidad : '');
+      setBase({ ubicacion, localidad: inicial || '' });
+      setEstadoBase('lista');
+      if (inicial || (Platform.OS === 'android' && !(await Location.getForegroundPermissionsAsync()).granted)) return;
+      if (!vigente()) return;
+      const localidad = await describirCoordenadas(punto).catch(() => '');
+      if (vigente() && localidad) setBase({ ubicacion, localidad });
+    } catch {
+      if (vigente()) setEstadoBase('error');
+    }
+  }, [guardada]);
+
+  useFocusEffect(useCallback(() => {
+    if (!perfil?.id) return undefined;
+    let vigente = true;
+    cargarBase(() => vigente);
+    return () => { vigente = false; };
+  }, [perfil?.id, cargarBase]));
+
   const actualizar = async () => {
     setActualizando(true);
     await cargarPerfil(false);
+    if (perfil?.id) await cargarBase(() => true);
   };
 
   const obtenerUbicacion = () => {
@@ -124,7 +162,7 @@ export default function MiPerfilProfesionalScreen({
     <SafeAreaView style={styles.contenedor}>
       <ProfileHeader titulo="Perfil profesional" subtitulo="Presenta tu experiencia y oficio"
         onBack={() => navigation.goBack()}
-        onEdit={perfil ? () => navigation.navigate('EditarPerfilTrabajador', { perfil, modoCreacion: false }) : undefined} />
+        onEdit={perfil ? () => navigation.navigate('EditarPerfilTrabajador', { perfil, modoCreacion: false, ubicacionBase: base }) : undefined} />
 
       <ScrollView
         style={styles.scroll}
@@ -332,20 +370,17 @@ export default function MiPerfilProfesionalScreen({
                 </Text>
               </View>
 
-              <Text style={styles.zonaPrincipal}>
-                {perfil.localidad ||
-                  perfil.municipio ||
-                  'Sin localidad'}
-              </Text>
-
-              <Text style={styles.zonaSecundaria}>
-                {[
-                  perfil.municipio,
-                  perfil.departamento,
-                ]
-                  .filter(Boolean)
-                  .join(', ')}
-              </Text>
+              {base ? <>
+                <Text style={styles.zonaPrincipal}>{base.localidad || 'Localidad sin identificar'}</Text>
+                <Text style={styles.zonaSecundaria}>Radio · {base.ubicacion.radioKm} km</Text>
+              </> : null}
+              {estadoBase === 'cargando' && !base ? <ActivityIndicator color="#2563EB" /> : null}
+              {estadoBase === 'error' ? <Pressable accessibilityRole="button" onPress={() => cargarBase(() => true)}>
+                <Text style={styles.zonaSecundaria}>No se pudo consultar la zona principal. Reintentar</Text>
+              </Pressable> : null}
+              {estadoBase === 'lista' && !base ? (
+                <Text style={styles.zonaSecundaria}>{obtenerUbicacion() || 'Sin zona principal'}</Text>
+              ) : null}
             </View>
 
             <Pressable
@@ -356,6 +391,7 @@ export default function MiPerfilProfesionalScreen({
                   {
                     perfil,
                     modoCreacion: false,
+                    ubicacionBase: base,
                   }
                 )
               }

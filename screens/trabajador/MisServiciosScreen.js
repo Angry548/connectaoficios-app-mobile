@@ -17,6 +17,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import FormasPagoServicio from '../../components/FormasPagoServicio';
 import { useFocusEffect } from '@react-navigation/native';
 import { servicioService } from '../../services/servicioService';
 import promocionService from '../../services/promocionService';
@@ -31,6 +32,8 @@ export default function MisServiciosScreen({
   const [cargando, setCargando] = useState(true);
   const [actualizando, setActualizando] = useState(false);
   const [error, setError] = useState('');
+  const [faltaPerfil, setFaltaPerfil] = useState(false);
+  const [aviso, setAviso] = useState('');
 
   const cargarServicios = useCallback(async (mostrarCarga = true) => {
     const solicitudPagina = paginacion.iniciarSolicitud();
@@ -38,24 +41,39 @@ export default function MisServiciosScreen({
       setCargando(true);
     }
     setError('');
+    setFaltaPerfil(false);
+    setAviso('');
     try {
       const respuestaServicios = await listadosPaginados.misServicios(paginacion.pagina);
       if (!paginacion.esActual(solicitudPagina)) return;
       const serviciosObtenidos = paginacion.registrar(respuestaServicios);
-      const [categoriasObtenidas, promocionesObtenidas] = await Promise.all([
-        Promise.all([...new Set(serviciosObtenidos.map(s => s.categoriaId))].filter(Boolean)
-          .map(id => servicioService.obtenerCategoriaPorId(id).catch(() => null))),
-        promocionService.obtenerMisPromociones(),
+      setServicios(serviciosObtenidos);
+      const idsCategorias = [...new Set(serviciosObtenidos.map(s => s.categoriaId))].filter(Boolean);
+      const [categoriasObtenidas, [promociones]] = await Promise.all([
+        Promise.allSettled(idsCategorias.map(id => servicioService.obtenerCategoriaPorId(id))),
+        Promise.allSettled([promocionService.obtenerMisPromociones()]),
       ]);
       if (!paginacion.esActual(solicitudPagina)) return;
-      const promocionesVigentes = Array.isArray(promocionesObtenidas) ? promocionesObtenidas.filter(promocion => promocion.estado === 'ACTIVA' && promocion.vigente === true) : [];
-      setPromocionesActivas(promocionesVigentes);
-      setServicios(serviciosObtenidos);
-      setCategorias(categoriasObtenidas.filter(Boolean));
+      setCategorias(categoriasObtenidas.filter(resultado => resultado.status === 'fulfilled')
+        .map(resultado => resultado.value));
+      setPromocionesActivas(promociones.status === 'fulfilled'
+        ? promociones.value.filter(promocion => promocion.estado === 'ACTIVA' && promocion.vigente === true)
+        : []);
+      const avisos = [];
+      if (categoriasObtenidas.some(resultado => resultado.status === 'rejected')) {
+        avisos.push('No se pudieron cargar algunas categorías.');
+      }
+      if (promociones.status === 'rejected') {
+        avisos.push('No se pudo verificar cuáles servicios tienen promoción.');
+      }
+      setAviso(avisos.join(' '));
     } catch (err) {
       if (!paginacion.esActual(solicitudPagina)) return;
       const mensaje = mensajeError(err, "No se pudieron cargar los servicios.");
-      setError(mensaje);
+      setFaltaPerfil(Boolean(err.perfilTrabajadorFaltante));
+      setError(err.perfilTrabajadorFaltante
+        ? 'Crea tu perfil profesional para administrar tus servicios.'
+        : mensaje);
       setServicios([]);
       setCategorias([]);
       setPromocionesActivas([]);
@@ -204,6 +222,7 @@ export default function MisServiciosScreen({
           />
         }
       >
+        {aviso ? <Text style={styles.errorTexto} accessibilityRole="alert">{aviso}</Text> : null}
         {error ? (
           <View style={styles.errorContenedor}>
             <Ionicons
@@ -223,7 +242,9 @@ export default function MisServiciosScreen({
             <Pressable
               style={styles.botonReintentar}
               onPress={() =>
-                cargarServicios()
+                faltaPerfil
+                  ? navigation.navigate('PerfilTab', { screen: 'MiPerfilProfesional' })
+                  : cargarServicios()
               }
             >
               <Text
@@ -231,7 +252,7 @@ export default function MisServiciosScreen({
                   styles.botonReintentarTexto
                 }
               >
-                Intentar nuevamente
+                {faltaPerfil ? 'Configurar perfil profesional' : 'Intentar nuevamente'}
               </Text>
             </Pressable>
           </View>
@@ -350,6 +371,8 @@ export default function MisServiciosScreen({
                 >
                   {servicio.descripcion}
                 </Text>
+
+                <FormasPagoServicio disponibles={servicio.formasPagoAceptadas ?? []} />
 
                 <View
                   style={styles.separador}

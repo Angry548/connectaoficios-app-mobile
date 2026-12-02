@@ -198,8 +198,10 @@ export default function ReputacionScreen({
     useState(true);
   const [actualizando, setActualizando] =
     useState(false);
-  const [error, setError] =
-    useState('');
+  const [error, setError] = useState('');
+  const [faltaPerfil, setFaltaPerfil] = useState(false);
+  const [errorRanking, setErrorRanking] = useState('');
+  const [errorResenas, setErrorResenas] = useState('');
 
   const rankingPagina = useLocalPagination(ranking);
   const resenasPagina = usePagination();
@@ -368,6 +370,9 @@ export default function ReputacionScreen({
       setCargando(true);
     }
     setError('');
+    setFaltaPerfil(false);
+    setErrorRanking('');
+    setErrorResenas('');
     try {
       const miPerfil = await perfilTrabajadorService.obtenerMiPerfil({
         signal
@@ -401,30 +406,34 @@ export default function ReputacionScreen({
         return;
       }
       setReputacion(miReputacion);
-      const [rankingObtenido, resenasObtenidas] = await Promise.all([reputacionService.obtenerRanking({
-        signal
-      }), resenaService.buscarConFiltros({
-        perfilTrabajadorId: miPerfil.id
-      }, resenasPagina.pagina, 10, {
-        signal
-      })]);
-      if (!resenasPagina.esActual(solicitudPagina)) return;
-      if (signal?.aborted) {
-        return;
+      const [resultadoRanking, resultadoResenas] = await Promise.allSettled([
+        reputacionService.obtenerRanking({ signal }).then(datos => enriquecerRanking(datos, signal)),
+        resenaService.buscarConFiltros({ perfilTrabajadorId: miPerfil.id }, resenasPagina.pagina, 10, { signal })
+          .then(datos => {
+            if (!resenasPagina.esActual(solicitudPagina) || signal?.aborted) return;
+            return enriquecerResenas(resenasPagina.registrar(datos));
+          }),
+      ]);
+      if (!resenasPagina.esActual(solicitudPagina) || signal?.aborted) return;
+      if (resultadoRanking.status === 'fulfilled') {
+        setRanking(resultadoRanking.value);
+      } else {
+        setErrorRanking(mensajeError(resultadoRanking.reason, 'No se pudo cargar la clasificación.'));
       }
-      const [rankingCompleto, resenasCompletas] = await Promise.all([enriquecerRanking(rankingObtenido, signal), enriquecerResenas(resenasPagina.registrar(resenasObtenidas))]);
-      if (!resenasPagina.esActual(solicitudPagina)) return;
-      if (signal?.aborted) {
-        return;
+      if (resultadoResenas.status === 'fulfilled') {
+        setResenas(resultadoResenas.value);
+      } else {
+        setErrorResenas(mensajeError(resultadoResenas.reason, 'No se pudieron cargar las reseñas.'));
       }
-      setRanking(rankingCompleto);
-      setResenas(resenasCompletas);
     } catch (err) {
       if (!resenasPagina.esActual(solicitudPagina)) return;
       if (err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED' || signal?.aborted) {
         return;
       }
-      setError(obtenerMensajeError(err));
+      setFaltaPerfil(Boolean(err.perfilTrabajadorFaltante));
+      setError(err.perfilTrabajadorFaltante
+        ? 'Crea tu perfil profesional para consultar tu reputación.'
+        : obtenerMensajeError(err));
       setReputacion(null);
       setRanking([]);
       setResenas([]);
@@ -663,7 +672,9 @@ export default function ReputacionScreen({
                 styles.botonReintentar
               }
               onPress={() =>
-                cargarDatos()
+                faltaPerfil
+                  ? navigation.navigate('PerfilTab', { screen: 'MiPerfilProfesional' })
+                  : cargarDatos()
               }
             >
               <Text
@@ -671,7 +682,7 @@ export default function ReputacionScreen({
                   styles.botonReintentarTexto
                 }
               >
-                Intentar nuevamente
+                {faltaPerfil ? 'Configurar perfil profesional' : 'Intentar nuevamente'}
               </Text>
             </Pressable>
           </View>
@@ -1038,12 +1049,14 @@ export default function ReputacionScreen({
                     styles.rankingCantidadTexto
                   }
                 >
-                  {ranking.length}
+                  {errorRanking ? '—' : ranking.length}
                 </Text>
               </View>
             </View>
 
-            {ranking.length === 0 ? (
+            {errorRanking ? (
+              <Text style={styles.errorTexto} accessibilityRole="alert">{errorRanking}</Text>
+            ) : ranking.length === 0 ? (
               <View
                 style={styles.vacio}
               >
@@ -1314,7 +1327,7 @@ export default function ReputacionScreen({
                 }
               )
             )}
-        {!cargando && !error ? <PaginationControls {...rankingPagina.props} loading={cargando} /> : null}
+        {!cargando && !error && !errorRanking ? <PaginationControls {...rankingPagina.props} loading={cargando} /> : null}
 
             <View
               style={
@@ -1349,12 +1362,14 @@ export default function ReputacionScreen({
                     styles.rankingCantidadTexto
                   }
                 >
-                  {resenasPagina.props.totalItems}
+                  {errorResenas ? '—' : resenasPagina.props.totalItems}
                 </Text>
               </View>
             </View>
 
-            {resenas.length === 0 ? (
+            {errorResenas ? (
+              <Text style={styles.errorTexto} accessibilityRole="alert">{errorResenas}</Text>
+            ) : resenas.length === 0 ? (
               <View
                 style={styles.vacio}
               >
@@ -1509,7 +1524,7 @@ export default function ReputacionScreen({
                 )
               )
             )}
-        {!cargando && !error ? <PaginationControls {...resenasPagina.props} loading={cargando} /> : null}
+        {!cargando && !error && !errorResenas ? <PaginationControls {...resenasPagina.props} loading={cargando} /> : null}
           </>
         )}
       </ScrollView>

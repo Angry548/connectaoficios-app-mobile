@@ -1,32 +1,5 @@
-import { jwtDecode } from 'jwt-decode';
 import apiJava from './apiJava';
-import { secureStorage } from '../storage/secureStorage';
-
-const obtenerTrabajadorIdDesdeToken = async () => {
-  const token = await secureStorage.obtenerToken();
-
-  if (!token) {
-    throw new Error('No existe una sesión activa.');
-  }
-
-  let payload;
-
-  try {
-    payload = jwtDecode(token);
-  } catch {
-    throw new Error('La sesión almacenada no es válida.');
-  }
-
-  const trabajadorId = Number(payload?.sub);
-
-  if (!Number.isInteger(trabajadorId) || trabajadorId <= 0) {
-    throw new Error(
-      'No se pudo identificar al trabajador autenticado.'
-    );
-  }
-
-  return trabajadorId;
-};
+import perfilTrabajadorService from './perfilTrabajadorService';
 
 const obtenerContenidoPagina = (data) => {
   if (Array.isArray(data)) return data;
@@ -65,19 +38,9 @@ const limpiarParametros = (params) =>
   );
 
 export const servicioService = {
-  obtenerTrabajadorId: async () =>
-    obtenerTrabajadorIdDesdeToken(),
+  obtenerTrabajadorId: perfilTrabajadorService.obtenerMiId,
 
-  obtenerMiPerfilTrabajador: async () => {
-    const trabajadorId =
-      await obtenerTrabajadorIdDesdeToken();
-
-    const response = await apiJava.get(
-      `/api/perfiles-trabajador/trabajador/${trabajadorId}`
-    );
-
-    return response.data;
-  },
+  obtenerMiPerfilTrabajador: perfilTrabajadorService.obtenerMiPerfil,
 
   obtenerMiPerfilTrabajadorId: async () => {
     const perfil =
@@ -151,6 +114,12 @@ export const servicioService = {
     perfilTrabajadorId = null,
     categoriaId = null,
     zonaId = null,
+    departamento = null,
+    distrito = null,
+    calificacionMinima = null,
+    latitud = null,
+    longitud = null,
+    distanciaMaximaKm = null,
     diaSemana = null,
     estado = null,
     tarifaMinima = null,
@@ -163,6 +132,12 @@ export const servicioService = {
       perfilTrabajadorId,
       categoriaId,
       zonaId,
+      departamento,
+      distrito,
+      calificacionMinima,
+      latitud,
+      longitud,
+      distanciaMaximaKm,
       diaSemana,
       estado,
       tarifaMinima,
@@ -183,6 +158,14 @@ export const servicioService = {
     obtenerContenidoPagina(
       await servicioService.listar(filtros)
     ),
+
+  listarParaMapa: async (filtros, options = {}) => {
+    const response = await apiJava.get('/api/servicios/mapa', {
+      ...options,
+      params: limpiarParametros(filtros),
+    });
+    return response.data;
+  },
 
   listarPorTrabajador: async (
     perfilTrabajadorId,
@@ -368,6 +351,7 @@ export const servicioService = {
     categoriaId,
     titulo,
     descripcion,
+    formasPagoAceptadas,
     tarifaMinima,
     tarifaMaxima = null,
     zonasCoberturaIds = [],
@@ -380,6 +364,7 @@ export const servicioService = {
       categoriaId: Number(categoriaId),
       titulo: titulo?.trim(),
       descripcion: descripcion?.trim(),
+      formasPagoAceptadas,
       tarifaMinima:
         normalizarNumero(tarifaMinima),
       tarifaMaxima:
@@ -405,6 +390,7 @@ export const servicioService = {
       categoriaId,
       titulo,
       descripcion,
+      formasPagoAceptadas,
       tarifaMinima,
       tarifaMaxima,
       zonasCoberturaIds,
@@ -416,7 +402,7 @@ export const servicioService = {
       );
     }
 
-    const datos = {};
+    const datos = { formasPagoAceptadas };
 
     if (
       categoriaId !== null &&

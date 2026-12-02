@@ -2,11 +2,11 @@ import PaginationControls from '../../components/PaginationControls';
 import { usePagination, useLocalPagination } from '../../hooks/usePagination';
 import React, {
   useCallback,
-  useEffect,
   useState,
 } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Image,
   Pressable,
   ScrollView,
@@ -16,6 +16,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import FormasPagoServicio from '../../components/FormasPagoServicio';
+import { useFocusEffect } from '@react-navigation/native';
 import { servicioService } from '../../services/servicioService';
 import { disponibilidadService } from '../../services/disponibilidadService';
 import { zonaCoberturaService } from '../../services/zonaCoberturaService';
@@ -43,6 +45,7 @@ export default function DetalleServicioScreen({
   const [disponibilidades, setDisponibilidades] =
     useState([]);
   const [zonas, setZonas] = useState([]);
+  const [errorZonas, setErrorZonas] = useState(false);
   const [perfilTrabajador, setPerfilTrabajador] =
     useState(null);
   const [usuarioTrabajador, setUsuarioTrabajador] =
@@ -67,6 +70,7 @@ export default function DetalleServicioScreen({
     }
     setCargando(true);
     setError('');
+    setErrorZonas(false);
     try {
       const servicioActual = await servicioService.obtenerPorId(servicioId);
       if (!horariosPagina.esActual(solicitudPagina)) return;
@@ -83,9 +87,11 @@ export default function DetalleServicioScreen({
       setDisponibilidades(horariosPagina.registrar(horariosDisponibles));
       const idsZonas = Array.isArray(servicioActual.zonasCoberturaIds) ? servicioActual.zonasCoberturaIds : [];
       if (idsZonas.length > 0) {
-        const zonasObtenidas = await Promise.all(idsZonas.map(id => zonaCoberturaService.obtenerPorId(id).catch(() => null)));
+        const zonasObtenidas = await Promise.allSettled(idsZonas.map(id => zonaCoberturaService.obtenerPorId(id)));
         if (!horariosPagina.esActual(solicitudPagina)) return;
-        setZonas(zonasObtenidas.filter(Boolean));
+        setZonas(zonasObtenidas.flatMap((resultado) =>
+          resultado.status === 'fulfilled' && resultado.value ? [resultado.value] : []));
+        setErrorZonas(zonasObtenidas.some((resultado) => resultado.status === 'rejected'));
       } else {
         setZonas([]);
       }
@@ -146,9 +152,9 @@ export default function DetalleServicioScreen({
     }
   }, [horariosPagina.pagina, servicioId]);
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     cargarDetalle();
-  }, [cargarDetalle]);
+  }, [cargarDetalle]));
 
   const obtenerTarifa = () => {
     if (!servicio) {
@@ -234,6 +240,20 @@ export default function DetalleServicioScreen({
         trabajadorId,
       }
     );
+  };
+
+  const reportarServicio = () => {
+    const id = Number(servicio?.id ?? servicioId);
+    if (!Number.isInteger(id) || id <= 0) {
+      Alert.alert('No se puede reportar', 'No fue posible identificar el servicio.');
+      return;
+    }
+    navigation.navigate('CrearReporte', {
+      tipo: 'SERVICIO',
+      servicioId: id,
+      objetivoNombre: servicio?.titulo || 'Servicio',
+      objetivoSubtitulo: categoria?.nombre || usuarioTrabajador?.nombre || 'Servicio de ConnectaOficios',
+    });
   };
 
   const solicitarServicio = () => {
@@ -418,6 +438,12 @@ export default function DetalleServicioScreen({
           <Text style={styles.textoAuxiliar}>
             El precio final puede variar según las características del trabajo.
           </Text>
+          {servicio.formasPagoAceptadas?.length > 0 && (
+            <>
+              <Text style={styles.textoAuxiliar}>Formas de pago aceptadas</Text>
+              <FormasPagoServicio disponibles={servicio.formasPagoAceptadas} />
+            </>
+          )}
         </View>
 
         <View style={styles.tarjeta}>
@@ -477,7 +503,24 @@ export default function DetalleServicioScreen({
             </Text>
           </View>
 
-          {zonas.length === 0 ? (
+          {servicio.radioCoberturaKm != null ? (
+            <View style={styles.zona}>
+              <View style={styles.iconoZona}>
+                <Ionicons name="navigate-outline" size={18} color="#0D9488" />
+              </View>
+              <View style={styles.zonaTexto}>
+                <Text style={styles.zonaPrincipal}>{servicio.localidadCobertura || 'Localidad no especificada'}</Text>
+                <Text style={styles.zonaSecundaria}>Radio de cobertura · {servicio.radioCoberturaKm} km</Text>
+              </View>
+            </View>
+          ) : null}
+          {servicio.radioCoberturaKm != null && zonas.length > 0 ? (
+            <Text style={styles.zonaSecundaria}>Zonas adicionales</Text>
+          ) : null}
+          {errorZonas ? (
+            <Text accessibilityRole="alert" style={styles.sinInformacion}>No se pudieron consultar todas las zonas asignadas.</Text>
+          ) : null}
+          {zonas.length === 0 && !errorZonas && servicio.radioCoberturaKm == null ? (
             <Text style={styles.sinInformacion}>
               El trabajador todavía no ha definido zonas de cobertura.
             </Text>
@@ -700,6 +743,15 @@ export default function DetalleServicioScreen({
           </Text>
         </View>
 
+        <Pressable style={styles.botonReportar} onPress={reportarServicio}>
+          <Ionicons name="flag-outline" size={20} color="#B42318" />
+          <View style={styles.botonReportarContenido}>
+            <Text style={styles.botonReportarTexto}>Reportar servicio</Text>
+            <Text style={styles.botonReportarSubtexto}>Informar un problema con este servicio</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={20} color="#B42318" />
+        </Pressable>
+
         <Pressable
           style={[
             styles.botonSolicitar,
@@ -727,6 +779,15 @@ export default function DetalleServicioScreen({
 }
 
 const styles = StyleSheet.create({
+  botonReportar: {
+    minHeight: 66, backgroundColor: '#FEF3F2', borderWidth: 1,
+    borderColor: '#FDA29B', borderRadius: 16, flexDirection: 'row',
+    alignItems: 'center', paddingHorizontal: 15, paddingVertical: 12,
+    marginTop: 12, marginBottom: 16,
+  },
+  botonReportarContenido: { flex: 1, marginLeft: 11, marginRight: 8 },
+  botonReportarTexto: { color: '#B42318', fontSize: 14, fontWeight: '800' },
+  botonReportarSubtexto: { color: '#B54708', fontSize: 11, marginTop: 2 },
   contenedor: {
     flex: 1,
     backgroundColor: '#F8FAFC',

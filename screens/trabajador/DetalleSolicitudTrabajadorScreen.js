@@ -18,6 +18,7 @@ import {
 
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { textoFormaPago } from '../../components/FormasPagoServicio';
 import { solicitudService } from '../../services/solicitudService';
 import { userService } from '../../services/userService';
 
@@ -368,6 +369,8 @@ export default function DetalleSolicitudTrabajadorScreen({
 
   const abrirChat = () => {
     navigation.navigate('Chat', {
+      conversacionId: solicitud?.conversacionId,
+      servicioTitulo: solicitud?.servicioTitulo,
       solicitudId,
     });
   };
@@ -459,10 +462,7 @@ export default function DetalleSolicitudTrabajadorScreen({
   const estiloEstado =
     obtenerEstiloEstado(estado);
 
-  const chatDisponible = [
-    'ACEPTADA',
-    'EN_PROCESO',
-  ].includes(estado);
+  const chatDisponible = Boolean(solicitud);
 
   return (
     <SafeAreaView
@@ -616,6 +616,12 @@ export default function DetalleSolicitudTrabajadorScreen({
             valor={
               solicitud.direccionServicio
             }
+          />
+
+          <FilaDato
+            icono="cash-outline"
+            etiqueta="Forma de pago"
+            valor={textoFormaPago(solicitud.formaPago)}
           />
 
           <View style={styles.descripcion}>

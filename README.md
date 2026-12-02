@@ -310,3 +310,11 @@ Los tests se organizan en tests/components, tests/screens, tests/helpers y tests
 Integrante: git pull, npm ci, ejecutar el archivo asignado, agregar casos de Jira, confirmar PASS y realizar commit/push en la futura rama acordada; no generar reporte global. Líder: integrar ramas, suite completa, coverage, abrir coverage/lcov-report/index.html, Ctrl + P → Guardar como PDF, capturas y Jira. coverage/ se ignora; no se genera ahora reporte definitivo.
 
 Consultar la [guía completa de testing](docs/testing/README.md) para mocks, ejemplos, auditoría de candidatos, Codespaces, reportes y UAT. Las futuras asignaciones de Eduardo, Óscar, Alfredo y Nuria se preparan en [TEAM_ASSIGNMENTS](docs/testing/TEAM_ASSIGNMENTS.md), pendientes de Jira y sin asignar ramas.
+
+## Modelo de reconocimiento de imágenes
+
+El móvil incluye la tercera ronda del modelo en `assets/ai`. El entrenamiento usó scripts de Python con NumPy, con MobileNetV2 congelada y una cabeza densa de 100 unidades ReLU seguida de cinco salidas softmax. La validación seleccionó el entrenamiento sin ponderar, temperatura 0.85 y un umbral visual local de 0.50. La exportación es compatible con TensorFlow.js y se ejecuta en el teléfono con los recursos empaquetados. La entrada se recorta al centro a 224 × 224 RGB y se normaliza con `RGB / 127 - 1`.
+
+Se recopilaron 4 681 archivos con SHA-256 distintos y licencia registrada de Wikimedia Commons, Open Images V7 y Openverse. Se aprobaron 328 fotografías originales al cierre de la revisión. El experimento utilizó 169 originales de entrenamiento, 37 de validación y 37 de evaluación independiente, con aumentos aplicados al entrenamiento. Los datos y los informes detallados permanecen en `ai-training`, fuera del repositorio móvil.
+
+En las mismas 37 fotos, el modelo original obtuvo 48.65 % de exactitud y F1 macro de 0.426 con umbral 0.80. El modelo integrado obtuvo 70.27 % y 0.720 con umbral 0.50. Rechazó 5 de 26 fotos de oficios y aceptó 3 de 11 fotos ajenas como Plomería. Acertó 2 de 6 fotos de Carpintería. Estos resultados son preliminares por el tamaño de la evaluación. `NoReconocido` sigue siendo una salida válida y el asistente conserva sus criterios de interpretación de evidencia visual.

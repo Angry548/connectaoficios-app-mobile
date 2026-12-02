@@ -1,4 +1,5 @@
 import apiJava from './apiJava';
+import { normalizarMensaje } from './mensajeService';
 
 const TAMANIO_PAGINA = 10;
 
@@ -12,6 +13,11 @@ const normalizarConversacion = (conversacion) => {
       conversacion.id ??
       conversacion.idConversacion ??
       null,
+
+    servicioTitulo: conversacion.servicioTitulo ?? '',
+    ultimaActividad: conversacion.ultimaActividad ?? conversacion.fechaCreacion ?? null,
+    ultimoMensaje: normalizarMensaje(conversacion.ultimoMensaje),
+    noLeidos: Number(conversacion.noLeidos) || 0,
 
     solicitudId:
       conversacion.solicitudId ??
@@ -286,6 +292,7 @@ const obtenerOCrearPorSolicitud = async (
 };
 
 export const conversacionService = {
+  obtenerPresencia: async id => (await apiJava.get(`/api/conversaciones/${Number(id)}/presencia`)).data,
   TAMANIO_PAGINA,
   crearConversacion,
   obtenerConversacionesPaginadas,

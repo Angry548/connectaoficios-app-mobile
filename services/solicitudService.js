@@ -87,6 +87,9 @@ const normalizarSolicitud = (solicitud) => {
       solicitud.id ??
       null,
 
+    conversacionId:
+      solicitud.conversacionId ?? null,
+
     servicioId:
       solicitud.servicioId ??
       null,
@@ -120,6 +123,8 @@ const normalizarSolicitud = (solicitud) => {
     descripcionTrabajo:
       solicitud.descripcionTrabajo ??
       '',
+
+    formaPago: solicitud.formaPago ?? null,
 
     estado:
       solicitud.estado ??

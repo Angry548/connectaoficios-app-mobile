@@ -1,0 +1,20 @@
+{
+  "tfjsVersion": "1.7.4",
+  "tmVersion": "2.4.19",
+  "packageVersion": "0.8.4-alpha2",
+  "packageName": "@teachablemachine/image",
+  "timeStamp": "2026-11-26T06:19:27.496Z",
+  "userMetadata": {
+    "entrenamiento": "transfer learning local en NumPy sobre MobileNetV2",
+    "umbralValidado": 0.5
+  },
+  "modelName": "connectaoficios-mobilenetv2-transfer",
+  "labels": [
+    "Plomeria",
+    "Electricidad",
+    "Albanileria",
+    "Carpinteria",
+    "NoReconocido"
+  ],
+  "imageSize": 224
+}

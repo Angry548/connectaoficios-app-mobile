@@ -21,6 +21,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import promocionService from '../../services/promocionService';
 import planPromocionService from '../../services/planPromocionService';
 import transaccionPagoService from '../../services/transaccionPagoService';
+import DesglosePromocion, { nombresMetodosSimulados } from './DesglosePromocion';
 
 const obtenerMensajeError = (
   error,
@@ -184,7 +185,7 @@ export default function DetallePromocionScreen({
   const transaccionPendiente = pendiente;
 
   const irAPago = () => {
-    if (!promocion || !plan) {
+    if (!promocion) {
       Alert.alert(
         'No se puede continuar',
         'No se pudo obtener la información necesaria para activar la promoción.'
@@ -197,12 +198,6 @@ export default function DetallePromocionScreen({
       servicioTitulo:
         servicioTitulo ||
         `Servicio #${promocion.servicioId}`,
-      planNombre:
-        plan.nombre ||
-        promocion.planNombre ||
-        'Plan',
-      duracionDias: plan.duracionDias,
-      costoTotal: plan.precio,
     });
   };
 
@@ -444,26 +439,28 @@ export default function DetallePromocionScreen({
                   </Text>
 
                   <Text style={styles.datoValor}>
-                    {plan?.duracionDias
-                      ? `${plan.duracionDias} días`
+                    {promocion.duracionAcordadaDias
+                      ? `${promocion.duracionAcordadaDias} días`
                       : 'No disponible'}
                   </Text>
                 </View>
 
                 <View style={styles.datoDoble}>
                   <Text style={styles.datoEtiqueta}>
-                    Precio
+                    Total acordado
                   </Text>
 
                   <Text style={styles.precio}>
-                    {plan
+                    {promocion.total != null
                       ? `$${Number(
-                          plan.precio
+                          promocion.total
                         ).toFixed(2)}`
                       : 'No disponible'}
                   </Text>
                 </View>
               </View>
+
+              {promocion.total != null && <DesglosePromocion {...promocion} />}
 
               {plan?.descripcion ? (
                 <>
@@ -702,6 +699,15 @@ export default function DetallePromocionScreen({
                         </Text>
                       </View>
                     ) : null}
+                    {transaccion.simulada && transaccion.metodoSimulado ? (
+                      <Text style={styles.transaccionFecha}>{nombresMetodosSimulados[transaccion.metodoSimulado]}</Text>
+                    ) : null}
+                    {transaccion.simulada && transaccion.estado === 'APROBADA' && (
+                      <Pressable accessibilityRole="button" style={styles.referenciaCaja}
+                        onPress={() => navigation.navigate('ComprobantePromocion', { transaccionId: transaccion.id })}>
+                        <Text style={styles.referenciaValor}>Ver comprobante de demostración</Text>
+                      </Pressable>
+                    )}
                   </View>
                 );
               })
@@ -720,7 +726,7 @@ export default function DetallePromocionScreen({
                 />
 
                 <Text style={styles.botonActivarTexto}>
-                  Activar promoción
+                  Pagar promoción
                 </Text>
               </Pressable>
             ) : null}

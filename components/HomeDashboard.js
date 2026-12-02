@@ -1,12 +1,21 @@
-import React from 'react';
+import React, { useCallback, useState } from 'react';
 import { Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import BrandMark from './BrandMark';
 import { useAuth } from '../context/AuthContext';
+import { useFocusEffect } from '@react-navigation/native';
+import { notificacionService } from '../services/notificacionService';
 
 export default function HomeDashboard({ navigation, profesional = false, destacado, opciones }) {
   const { usuario } = useAuth();
+  const [noLeidas, setNoLeidas] = useState(0);
+  useFocusEffect(useCallback(() => {
+    let activo = true;
+    setNoLeidas(0);
+    notificacionService.contarNoLeidas().then(total => { if (activo) setNoLeidas(total); }).catch(() => {});
+    return () => { activo = false; };
+  }, [usuario?.id]));
   const nombre = usuario?.nombre?.trim();
   const abrir = ruta => navigation.navigate(ruta);
   return (
@@ -48,6 +57,7 @@ export default function HomeDashboard({ navigation, profesional = false, destaca
                 <Text style={styles.tarjetaTitulo}>{opcion.titulo}</Text>
                 <Text style={styles.descripcion}>{opcion.descripcion}</Text>
               </View>
+              {opcion.icono === 'notifications-outline' && noLeidas > 0 && <Text accessibilityLabel={`${noLeidas} notificaciones sin leer`} style={styles.badge}>{noLeidas > 99 ? '99+' : noLeidas}</Text>}
               <Ionicons name="chevron-forward-outline" size={20} color="#94A3B8" />
             </Pressable>
           ))}
@@ -81,4 +91,5 @@ const styles = StyleSheet.create({
   tarjetaTexto: { flex: 1, marginRight: 8 },
   tarjetaTitulo: { fontSize: 15, fontWeight: '700', color: '#172B3A' },
   descripcion: { fontSize: 12, lineHeight: 18, color: '#64748B', marginTop: 4 },
+  badge: { overflow: 'hidden', backgroundColor: '#0D9488', color: '#FFFFFF', borderRadius: 12, paddingHorizontal: 7, paddingVertical: 3, marginRight: 6, fontWeight: '700' },
 });
