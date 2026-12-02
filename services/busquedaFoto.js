@@ -4,7 +4,7 @@ import { normalizarPagina } from './paginacion';
 import { reputacionService } from './reputacionService';
 import { servicioService } from './servicioService';
 
-export const UMBRAL_CONFIANZA_FOTO = 0.8;
+export const UMBRAL_CONFIANZA_FOTO = 0.50;
 export const PROFESIONALES_POR_PAGINA = 5;
 
 const normalizar = (texto) => String(texto ?? '').normalize('NFD')

@@ -10,7 +10,7 @@ import ClasificadorFoto from './ClasificadorFoto';
 import UserAvatar from './UserAvatar';
 import EditorCoberturaScreen from '../screens/trabajador/EditorCoberturaScreen';
 import apiJava from '../services/apiJava';
-import { cargarCatalogosFoto, identificarSugerencia, recomendarProfesionales, PROFESIONALES_POR_PAGINA } from '../services/busquedaFoto';
+import { cargarCatalogosFoto, identificarSugerencia, recomendarProfesionales, PROFESIONALES_POR_PAGINA, UMBRAL_CONFIANZA_FOTO } from '../services/busquedaFoto';
 import { describirUbicacion, obtenerDireccionCobertura, obtenerUbicacionBusqueda } from '../services/ubicacionBusquedaFoto';
 import { recomendarPorProximidad } from '../services/proximidadProfesionales';
 import { alcanceSolicitado, restaurarGrupos, resumenProfesional } from '../services/historialRecomendaciones';
@@ -358,6 +358,10 @@ function ConversacionAsistente({ usuarioId, visible, onCerrar, onDetalle }) {
         ? ImagePicker.launchCameraAsync(opciones) : ImagePicker.launchImageLibraryAsync(opciones));
       if (respuesta.canceled) return;
       if (!respuesta.assets?.[0]?.base64) throw new Error();
+      if (respuesta.assets[0].base64.length > 4_000_000) {
+        setError('La foto es demasiado grande. Elige una foto más pequeña.');
+        return;
+      }
       setFoto(respuesta.assets[0]);
     } catch {
       setError('No pudimos abrir la imagen.');
@@ -383,6 +387,7 @@ function ConversacionAsistente({ usuarioId, visible, onCerrar, onDetalle }) {
     try {
       const { data } = await apiJava.post('/api/asistente/consulta', {
         mensaje: pendiente.mensaje, visual, historial: pendiente.historial, preferencias: pendiente.preferencias,
+        ...(pendiente.foto && { imagen: { mimeType: 'image/jpeg', datos: pendiente.foto.base64 } }),
       }, { signal: controller.signal, timeout: 23000 });
       if (trabajo.current !== pendiente) return;
       if (typeof data?.mensaje !== 'string' || !data.mensaje.trim()) throw new Error();
@@ -405,6 +410,7 @@ function ConversacionAsistente({ usuarioId, visible, onCerrar, onDetalle }) {
         economico: interpretados.economico || previos.economico,
       } : interpretados;
       const accion = !data.requiereConfirmacion && !data.posiblePeligro && filtros?.categoriaId &&
+        (!pendiente.foto || (!data.requiereInformacion && data.buscar)) &&
         (alcance || mas || (data.buscar && !data.requiereInformacion));
       const turnoId = agregarTurno({ rol: 'ASISTENTE',
         mensaje: accion && (alcance || mas) ? 'Voy a consultar las opciones disponibles.' : data.mensaje,
@@ -435,6 +441,21 @@ function ConversacionAsistente({ usuarioId, visible, onCerrar, onDetalle }) {
       if (trabajo.current !== pendiente || controller.signal.aborted) return;
       const estado = err.response?.status;
       const mensaje = err.response?.data?.mensaje;
+      if (pendiente.foto && (!estado || [429, 502, 503].includes(estado))) {
+        const sugerencia = visual && identificarSugerencia([
+          { className: visual.etiqueta, probability: visual.confianza },
+        ], catalogos?.categorias).categoria;
+        const turnoId = agregarTurno({ rol: 'ASISTENTE', mensaje: sugerencia
+          ? `No se pudo completar el análisis avanzado. El modelo local sugiere ${sugerencia.nombre}. ¿Quieres buscar en esa categoría?`
+          : 'No se pudo completar el análisis avanzado. Puedes describir el problema o volver a intentar con la foto.' });
+        if (sugerencia) setConfirmacion({ turnoId, nombre: sugerencia.nombre, motivo: 'sugerencia_local',
+          filtros: { categoriaId: sugerencia.id, dia: null, tarifaMaxima: null, economico: false } });
+        else {
+          setTexto((actual) => actual || pendiente.mensaje);
+          setFoto((actual) => actual ?? pendiente.foto);
+        }
+        return;
+      }
       setError([400, 413, 429, 502, 503].includes(estado) && typeof mensaje === 'string'
         ? mensaje : 'No pudimos consultar al asistente. Puedes intentarlo de nuevo con texto o una foto.');
       setTexto((actual) => actual || pendiente.mensaje);
@@ -442,29 +463,25 @@ function ConversacionAsistente({ usuarioId, visible, onCerrar, onDetalle }) {
     } finally {
       if (trabajo.current === pendiente) finalizar();
     }
-  }, [agregarTurno, finalizar]);
+  }, [agregarTurno, catalogos, finalizar]);
 
   const recibirPrediccion = useCallback((predicciones) => {
     try {
       const resultado = identificarSugerencia(predicciones);
-      consultar({ etiqueta: resultado.className, confianza: resultado.probability });
+      const evidencia = resultado.probability >= UMBRAL_CONFIANZA_FOTO
+        ? resultado
+        : identificarSugerencia(predicciones.filter(({ className }) => className === 'NoReconocido'));
+      const probabilidades = Object.fromEntries(predicciones.filter(({ className, probability }) =>
+        ['Plomeria', 'Electricidad', 'Albanileria', 'Carpinteria', 'NoReconocido'].includes(className) &&
+        Number.isFinite(probability) && probability >= 0 && probability <= 1,
+      ).map(({ className, probability }) => [className, probability]));
+      consultar({ etiqueta: evidencia.className, confianza: evidencia.probability, probabilidades });
     } catch {
-      setError('No se pudo reconocer la imagen. Prueba otra foto o describe el problema.');
-      if (trabajo.current) {
-        setTexto(trabajo.current.mensaje);
-        setFoto(trabajo.current.foto);
-      }
-      finalizar();
+      consultar(null);
     }
-  }, [consultar, finalizar]);
+  }, [consultar]);
 
-  const errorFoto = useCallback((mensaje) => {
-    if (!trabajo.current) return;
-    setError(mensaje);
-    setTexto(trabajo.current.mensaje);
-    setFoto(trabajo.current.foto);
-    finalizar();
-  }, [finalizar]);
+  const errorFoto = useCallback(() => consultar(null), [consultar]);
 
   const enviar = async () => {
     const mensaje = texto.trim();
@@ -473,9 +490,10 @@ function ConversacionAsistente({ usuarioId, visible, onCerrar, onDetalle }) {
     setError('');
     setConfirmacion(null);
     setOcupado(true);
-    const historial = turnos.filter((turno) => !turno.aclaracionDeImagen).slice(-8)
+    const historial = turnos.slice(-8)
       .map(({ rol, mensaje: anterior }) => ({ rol, mensaje: anterior || 'Foto adjunta' }));
-    const filtrosPrevios = confirmacion && preferencias ? { ...preferencias, categoriaId: null } : preferencias;
+    const aclarando = confirmacion || turnos.at(-1)?.aclaracionDeImagen;
+    const filtrosPrevios = aclarando && preferencias ? { ...preferencias, categoriaId: null } : preferencias;
     const anterior = [...turnos].reverse().find((turno) => grupos[turno.id]?.lista);
     const pendiente = { mensaje, foto, historial, preferencias: filtrosPrevios,
       grupo: anterior ? grupos[anterior.id] : null, grupoId: anterior?.id };
@@ -660,7 +678,7 @@ function ConversacionAsistente({ usuarioId, visible, onCerrar, onDetalle }) {
           {(!hidratado || borrando) && !errorAlmacenamiento &&
             <ActivityIndicator color="#0F766E" accessibilityLabel="Cargando conversación local" />}
           {ocupado && <View style={styles.filaMensaje} accessible accessibilityLiveRegion="polite"
-            accessibilityLabel={imagenEnAnalisis ? 'Analizando foto' : 'Consultando al asistente'}>
+            accessibilityLabel={imagenEnAnalisis ? 'Analizando fotografía' : 'Interpretando tu consulta'}>
             <View style={styles.avatarAsistente}><Ionicons name="chatbubble-ellipses-outline" size={17} color="#0F766E" /></View>
             <View style={[styles.burbuja, styles.puntos]}>
               <View style={styles.punto} /><View style={styles.punto} /><View style={styles.punto} />
@@ -669,8 +687,7 @@ function ConversacionAsistente({ usuarioId, visible, onCerrar, onDetalle }) {
         </ScrollView>
         <View style={styles.compositor}>
           <Text style={styles.avisoPrivacidad}>
-            {hidratado && !turnos.length ? 'Google Gemini procesa el texto. Las fotos se reconocen en el teléfono. ' : ''}
-            Evita compartir datos personales.
+            {foto ? 'Al enviar, Gemini procesará esta foto para analizar tu consulta.' : 'Evita compartir datos personales.'}
           </Text>
           {foto && <View style={styles.adjuntoPendiente}>
             <Image source={{ uri: foto.uri }} style={styles.foto} resizeMode="cover" accessibilityLabel="Foto adjunta" />
@@ -710,7 +727,7 @@ function ConversacionAsistente({ usuarioId, visible, onCerrar, onDetalle }) {
           </Text>
           {menu === 'acerca' ? <>
             <Text style={styles.mensaje}>El texto y el contexto de la conversación se procesan con Gemini, un servicio externo de Google.</Text>
-            <Text style={styles.mensaje}>El reconocimiento de fotografías ocurre en tu teléfono. Solo se comparte la categoría detectada y su nivel de confianza. Las fotos del historial se conservan en este dispositivo.</Text>
+            <Text style={styles.mensaje}>Al enviar una consulta con foto, Gemini procesa la imagen, el mensaje y la clasificación preliminar. Las fotos del historial se guardan en este dispositivo.</Text>
             <Text style={styles.mensaje}>Evita incluir nombres, direcciones exactas, teléfonos u otros datos personales.</Text>
             <OpcionMenu icono="arrow-back-outline" titulo="Volver al menú" onPress={() => setMenu('opciones')} />
           </> : menu === 'adjuntar' ? <>
